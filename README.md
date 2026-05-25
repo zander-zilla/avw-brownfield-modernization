@@ -1,0 +1,118 @@
+# avw — Brownfield Modernization & Live Cutover Reference
+
+**AdventureWorks on AWS: From Legacy SQL Server + .NET on EC2 to Modern .NET + DynamoDB Single-Table Design with Zero-Downtime Cutover.**
+
+This repository is a complete, reproducible reference implementation for companies modernizing real .NET + Microsoft SQL Server workloads to AWS serverless / DynamoDB while performing a realistic **live cutover** (Strangler Fig pattern + dual-write + AWS DMS CDC).
+
+It is built around the well-known **AdventureWorks** database and uses the exact [Azure-Samples/AdventureWorks.Web](https://github.com/Azure-Samples/AdventureWorks.Web) application as the "legacy" baseline.
+
+## What This Repository Contains
+
+### 1. The "Old World" (Section 2 – Fully Reproducible via CDK)
+- **infra/cdk/legacy/** — AWS CDK TypeScript stack that stands up the legacy environment:
+  - Windows Server 2022 EC2 with SQL Server Express
+  - The exact Azure-Samples/AdventureWorks.Web (ASP.NET Core 2.1 + EF Core 2.1) application
+  - AdventureWorksLT (SalesLT schema) loaded with representative data
+  - Application Load Balancer in front
+  - SSM Parameter Store for configuration
+  - Idempotent PowerShell bootstrap
+
+- `sql/adventure-works/` + `sql/adventure-workslt/` — Official + curated install scripts + CSVs.
+
+See:
+- [docs/cutover/01-legacy-cdk-deploy-guide.md](docs/cutover/01-legacy-cdk-deploy-guide.md)
+- [docs/cutover/02-legacy-cdk-design.md](docs/cutover/02-legacy-cdk-design.md)
+
+### 2. The "New World" Target (Locked v1 Design)
+Comprehensive single-table (hybrid 2-table) DynamoDB design derived from the full AdventureWorks OLTP schema using the methodology from **The DynamoDB Book** (Alex DeBrie).
+
+- **docs/12-single-table-design-v1.md** — The consolidated design + **Locked Decisions v1** (ALL projection, strong consistency via TransactWriteItems for summaries, post-filter for temporal queries, max 7 GSIs total).
+- Full access pattern catalog, entity chart, sample items, write patterns, hierarchy modeling (Path + PathPrefix for employee + temporal BOM).
+- .NET low-level SDK examples against the exact key design.
+- Data loading strategy (phased, denormalization, Path building, GSI population).
+
+Supporting documents: `docs/01-*.md` through `docs/15-*.md`.
+
+### 3. Live Cutover Mechanics (The Heart of the Project)
+- Strangler Fig pattern with feature flags / router
+- Dual-write layer during parallel run (idempotent writes to both SQL and DynamoDB)
+- AWS DMS Full Load + CDC from SQL Server → DynamoDB (exact key shapes)
+- Validation, shadow reads, rollback strategy
+- Detailed runbook (in progress)
+
+This is explicitly designed as a **brownfield** reference — not a greenfield demo.
+
+## Current Status (May 2026)
+
+- ✅ Legacy environment design + CDK skeleton + initial bootstrap scripts (Section 2)
+- ✅ Complete DynamoDB single-table v1 design + supporting artifacts (locked decisions)
+- ✅ Cutover architecture and high-level runbook direction (Section 4 + live cutover approach)
+- 🚧 Full automated legacy bootstrap PowerShell (next priority)
+- 🚧 Detailed cutover runbook + dual-write .NET examples
+- 🚧 Modern .NET 8 reference implementation against the DynamoDB design
+
+## Getting Started with the Legacy Environment
+
+```bash
+cd infra/cdk/legacy
+npm install
+npm run build
+npx cdk synth
+
+# Deploy the old monolith (Windows + SQL + the real Azure sample app)
+npx cdk deploy --parameters AdminCidr=$(curl -s https://checkip.amazonaws.com)/32
+```
+
+See the cutover docs for expected bootstrap time (~15-20 min first run) and how to connect via SSM Session Manager.
+
+## Project Structure
+
+```
+├── docs/
+│   ├── 01-15-*.md                 # Full DynamoDB design process & locked v1
+│   └── cutover/                   # Section 2 + live cutover documentation
+├── infra/cdk/legacy/              # CDK TypeScript for the legacy baseline
+├── sql/
+│   ├── adventure-works/           # Full OLTP + DW install scripts + CSVs
+│   └── adventure-workslt/         # Minimal SalesLT seed for the Azure sample
+├── dynamodb/                      # The DynamoDB Book (v1.0.1) + code examples (reference only)
+└── scripts/                       # Shared automation (growing)
+```
+
+## Why This Exists
+
+Most modernization talks and samples are either:
+- Pure greenfield DynamoDB designs, or
+- "Lift and shift" without a realistic cutover story.
+
+This project deliberately combines:
+- A real, existing .NET application (the Azure sample)
+- Reproducible legacy infrastructure (CDK)
+- A production-grade DynamoDB data model (single-table / hybrid, access-pattern driven)
+- The hard parts of live migration (dual-write, CDC, strangler, validation, rollback)
+
+It is intended as a reference for architects and engineering teams who have existing .NET + SQL Server systems and need a believable path to DynamoDB on AWS.
+
+## Attribution & Licenses
+
+- The legacy application is based on [Azure-Samples/AdventureWorks.Web](https://github.com/Azure-Samples/AdventureWorks.Web) (MIT).
+- DynamoDB modeling methodology and many patterns come from **The DynamoDB Book** by Alex DeBrie (used under purchased license for reference).
+- AdventureWorks data and install scripts are from Microsoft (Microsoft SQL Server Samples).
+- All original design, CDK code, cutover runbooks, and .NET DynamoDB examples in this repository are provided under the MIT License (see LICENSE).
+
+## Contributing / Roadmap
+
+This is an active reference project. High-priority next items:
+- Complete the automated legacy bootstrap so `cdk deploy` produces a working monolith end-to-end.
+- Publish the detailed live cutover runbook with exact DMS task settings, dual-write code patterns, and validation scripts.
+- Modern reference implementation (.NET 8 minimal API or minimal MVC against the locked DynamoDB design).
+
+Pull requests and issues that improve reproducibility or the cutover story are very welcome.
+
+## Author / Contact
+
+Built as a collaborative reference implementation. Feedback, corrections, and real-world war stories from people who have done similar migrations are especially valuable.
+
+---
+
+**Goal**: Make brownfield modernization to DynamoDB feel achievable and low-risk by giving teams a complete, runnable, documented path using familiar data and a real application.

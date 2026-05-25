@@ -1,0 +1,75 @@
+# =============================================================================
+# avw — Brownfield Modernization & Live Cutover Reference (AdventureWorks)
+# Root .gitignore
+# =============================================================================
+
+# --- OS / Editor ---
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+*.sublime-*
+
+# --- Logs & temp ---
+*.log
+*.tmp
+tmp/
+temp/
+
+# --- Node / JavaScript / CDK ---
+node_modules/
+npm-debug.log*
+yarn-error.log
+dist/
+cdk.out/
+cdk.context.json
+*.js.map
+*.d.ts.map
+
+# --- .NET / C# build artifacts (future modern side) ---
+bin/
+obj/
+*.user
+*.suo
+.vs/
+*.csproj.user
+packages/
+
+# --- Python (if any future loaders / analyzers) ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# --- PowerShell / Windows artifacts ---
+*.ps1.bak
+*.bak
+
+# --- Large or generated data (keep intentional reference data in sql/ and dynamodb/) ---
+# Do NOT ignore the sql/*.csv or dynamodb/ book + examples — they are part of the reference.
+# Only ignore truly generated or private files.
+
+# --- Secrets / local config (never commit) ---
+.env
+.env.*
+*.pem
+*.key
+aws-credentials*
+credentials
+config
+
+# --- CDK / CloudFormation local ---
+*.template.json
+cdk-outputs.json
+
+# --- Misc ---
+*.zip
+!dynamodb/Code\ examples.zip   # keep the intentional DynamoDB book supplement zip
+*.tar.gz
+*.7z
+coverage/
+.nyc_output/
