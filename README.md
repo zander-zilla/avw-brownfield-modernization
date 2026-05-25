@@ -100,6 +100,8 @@ It is intended as a reference for architects and engineering teams who have exis
 - AdventureWorks data and install scripts are from Microsoft (Microsoft SQL Server Samples).
 - All original design, CDK code, cutover runbooks, and .NET DynamoDB examples in this repository are provided under the MIT License (see LICENSE).
 
+**Note on `dynamodb/Code examples/`**: These folders originally contained their own `.git` directories. They were removed to prevent confusing submodule warnings when cloning this repo. The examples remain fully intact for reference.
+
 ## Contributing / Roadmap
 
 This is an active reference project. High-priority next items:

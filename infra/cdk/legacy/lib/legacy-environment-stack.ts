@@ -10,6 +10,9 @@ export interface LegacyEnvironmentStackProps extends cdk.StackProps {
   /** CIDR allowed for RDP/SSM troubleshooting (default: open for demos — tighten in real use) */
   adminCidr?: string;
   instanceType?: string;
+
+  // Mixed mode parameters are now exposed as CloudFormation parameters (EnableMixedMode / SqlSaPassword)
+  // You can also still pass them via props if synthesizing programmatically.
 }
 
 export class LegacyEnvironmentStack extends cdk.Stack {
@@ -17,7 +20,7 @@ export class LegacyEnvironmentStack extends cdk.Stack {
     super(scope, id, props);
 
     const adminCidr = props?.adminCidr ?? '0.0.0.0/0';
-    const instanceType = props?.instanceType ?? 't3.medium';
+    const instanceType = props?.instanceType ?? 'm6i.xlarge';  // Recommended minimum for SQL Server Standard Edition (license-included AMI)
 
     // ============================================
     // VPC + Networking (public only for v1 simplicity)
@@ -74,15 +77,53 @@ export class LegacyEnvironmentStack extends cdk.Stack {
     const connStringParam = new ssm.StringParameter(this, 'SampleDbContextConnString', {
       parameterName: '/avw/legacy/sampledbContext',
       stringValue:
-        'Server=.\\SQLEXPRESS;Database=AdventureWorksLT;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=true',
+        'Server=.\\MSSQLSERVER;Database=AdventureWorksLT;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=true',
       description: 'Connection string used by the AdventureWorks.Web (Azure sample) EF Core context',
       tier: ssm.ParameterTier.STANDARD,
     });
 
     // ============================================
+    // Optional: SQL Mixed Mode + sa Password parameters (exposed as CloudFormation parameters)
+    // ============================================
+    const enableMixedModeParam = new cdk.CfnParameter(this, 'EnableMixedMode', {
+      type: 'String',
+      default: 'false',
+      allowedValues: ['true', 'false'],
+      description: 'Set to true to enable SQL Server mixed authentication mode during bootstrap',
+    });
+
+    const sqlSaPasswordParam = new cdk.CfnParameter(this, 'SqlSaPassword', {
+      type: 'String',
+      default: 'ChangeMe_ThisIsInsecure123!',
+      noEcho: true,
+      description: 'Password for the SQL "sa" login (only used when EnableMixedMode=true)',
+    });
+
+    new ssm.StringParameter(this, 'SqlEnableMixedMode', {
+      parameterName: '/avw/legacy/sql-enable-mixed-mode',
+      stringValue: enableMixedModeParam.valueAsString,
+      description: 'Set to "true" to instruct the bootstrap script to enable SQL mixed authentication mode',
+      tier: ssm.ParameterTier.STANDARD,
+    });
+
+    // Note: Storing password in SSM Parameter is convenient for this reference project.
+    // For real workloads, use AWS Secrets Manager instead.
+    const saPasswordParam = new ssm.StringParameter(this, 'SqlSaPassword', {
+      parameterName: '/avw/legacy/sql-sa-password',
+      stringValue: sqlSaPasswordParam.valueAsString,
+      description: 'Password for the SQL "sa" login (used only if sql-enable-mixed-mode is true)',
+      tier: ssm.ParameterTier.ADVANCED,
+    });
+    // Mark as sensitive
+    (saPasswordParam.node.defaultChild as cdk.CfnResource)?.addPropertyOverride('NoEcho', true);
+
+    // ============================================
     // Windows EC2 Instance (co-located SQL + IIS + the 2.1 app)
     // ============================================
-    const windowsImage = ec2.MachineImage.latestWindows(ec2.WindowsVersion.WINDOWS_SERVER_2022_ENGLISH_FULL_BASE);
+    // Use AWS License-Included AMI for SQL Server 2022 Standard Edition (recommended over manual Express install)
+    const windowsImage = ec2.MachineImage.latestWindows(
+      ec2.WindowsVersion.WINDOWS_SERVER_2022_ENGLISH_FULL_SQL_2022_STANDARD
+    );
 
     const userData = ec2.UserData.forWindows();
 
@@ -93,8 +134,9 @@ export class LegacyEnvironmentStack extends cdk.Stack {
       'New-Item -ItemType Directory -Path C:\\bootstrap -Force | Out-Null',
       'New-Item -ItemType Directory -Path C:\\publish -Force | Out-Null',
       '"Legacy bootstrap started at $(Get-Date) - AvwLegacy stack" | Out-File C:\\bootstrap\\started.txt -Encoding utf8',
-      // Placeholder: the full script will install SQL Express, load AdventureWorksLT (minimal or official),
-      // install .NET 2.1.30 Hosting Bundle, configure IIS, clone + publish the Azure sample, override conn string from SSM, etc.
+      // Placeholder: the full script will CONFIGURE the pre-installed SQL Server Standard (from AMI),
+      // enable TCP, set auth, restore AdventureWorksLT, install .NET 2.1.30 Hosting Bundle,
+      // configure IIS, clone + publish the Azure sample, override conn string from SSM, etc.
       'Write-Host "Phase 1 complete (skeleton). Full bootstrap-legacy.ps1 will continue here in implementation."',
       '"Skeleton user data finished. See docs/cutover/02-legacy-cdk-design.md for the full 9-phase plan." | Out-File C:\\bootstrap\\phase1-skeleton.txt -Encoding utf8',
     );

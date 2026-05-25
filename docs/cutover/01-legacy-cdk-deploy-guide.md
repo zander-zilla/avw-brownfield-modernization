@@ -5,12 +5,12 @@
 ## Current Status (as of implementation start)
 
 The CDK stack creates a complete, working networking + compute skeleton:
-- VPC + ALB + Windows 2022 EC2 (t3.medium)
+- VPC + ALB + Windows 2022 EC2 (default m6i.xlarge) with SQL Server 2022 Standard (License-Included AMI)
 - Security groups (web only from ALB, SQL local-only)
 - SSM Parameter for the EF Core connection string
 - Useful outputs (LegacyAppUrl, SSM connect command, etc.)
 
-**The full automated bootstrap (SQL Express + LT data + .NET 2.1 hosting + IIS site + app publish + conn string override) is the next immediate work item** (create-deployment-scripts phase).
+**The full automated bootstrap (configure pre-installed SQL Standard + LT data + .NET 2.1 hosting + IIS site + app publish + conn string override) is the next immediate work item** (create-deployment-scripts phase).
 
 Until that lands, after `cdk deploy` you will have a Windows box you can SSM into and run the phases manually (or watch the skeleton log).
 
@@ -36,12 +36,18 @@ npm install
 
 npx cdk deploy \
   --parameters AdminCidr=$(curl -s https://checkip.amazonaws.com)/32 \
-  --parameters InstanceType=t3.medium
+  --parameters InstanceType=m6i.xlarge
+
+# Optional: Enable SQL mixed authentication (sa login)
+# npx cdk deploy \
+#   --parameters AdminCidr=... \
+#   --parameters EnableMixedMode=true \
+#   --parameters SqlSaPassword='YourStrongP@ssw0rdHere!'
 
 # Example with explicit values:
 npx cdk deploy \
   --parameters AdminCidr=203.0.113.0/24 \
-  --parameters InstanceType=t3.large \
+  --parameters InstanceType=m6i.xlarge \
   --require-approval never
 ```
 

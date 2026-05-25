@@ -25,8 +25,8 @@ This is **Section 2** of the end-to-end modernization reference. It pairs with:
 
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
-| **Compute model** | Single t3.medium (or t3.large) Windows Server 2022 EC2 | Co-locates SQL Express + IIS. Simplest, cheapest for demos/cutover practice, mirrors the "SQL VM" pattern in the original Azure Private Link tutorial for this sample. Easy to evolve to 2-tier later. |
-| **SQL Edition** | SQL Server Express 2022 (latest) | Free, sufficient for LT workload (<10 tables, low row counts). TCP 1433 enabled. Instance name: SQLEXPRESS. |
+| **Compute model** | Single Windows Server 2022 EC2 (recommended: m6i.xlarge or larger) | Co-locates SQL Server Standard + IIS. Uses official AWS License-Included AMI. More expensive than Express but production-like. Easy to evolve to 2-tier later. |
+| **SQL Edition** | SQL Server 2022 **Standard** (via official AWS License-Included AMI) | Uses `Windows_Server-2022-English-SQL_2022_Standard`. Proper edition with better performance/scalability. Instance name: `MSSQLSERVER`. Higher cost due to included Microsoft licensing. |
 | **DB Loading** | Curated minimal T-SQL (`sql/adventure-workslt/saleslt-minimal.sql`) + representative seed data | Fast, deterministic, no large .bak/zip downloads or external deps. Sufficient for the 4 controllers + their Includes to return data. (Official LT install script available as alternative in v2.) |
 | **App Runtime** | .NET Core 2.1.30 Hosting Bundle + IIS (classic WebHost model) | 100% faithful to the 2018 Azure sample (no source changes). Old hosting bundle still downloadable from Microsoft archives. |
 | **Source at runtime** | `git clone https://github.com/Azure-Samples/AdventureWorks.Web.git` then `dotnet publish` on the instance | No source bloat in this repo. Instance does the Windows-targeted publish after installing the 2.1 SDK (or we can parameterize a pre-published S3 asset later). |
@@ -45,7 +45,7 @@ Internet
 [ ALB (public, HTTP:80) ]
    │
    ▼
-[ Windows EC2 (t3.medium) - "legacy-host" ]
+[ Windows EC2 (m6i.xlarge+) - "legacy-host" ]
    ├── IIS (AdventureWorks.Web 2.1 - ProductCategories / Products / Customers / Home)
    └── SQL Server Express (AdventureWorksLT - SalesLT.* tables + vGetAllCategories view)
          └── EF Core 2.1 (sampledbContext)
@@ -65,7 +65,7 @@ Phases (all guarded by `.done` files):
 
 1. **Base prep** — Create dirs (`C:\bootstrap`, `C:\publish`, `C:\sql`, `C:\src`), enable TLS 1.2, install Chocolatey or direct downloads, set execution policy.
 
-2. **SQL Server Express** — Download official SQLEXPRADV_2022_ENU.exe (or 2019), silent install with config file or CLI flags (SQLENGINE + TOOLS, TCP 1433, mixed mode or Windows auth, sysadmin = Administrators). Reboot if required (cfn-init handles).
+2. **Configure pre-installed SQL Server 2022 Standard** (comes with the AMI) — Enable TCP/IP, restart the MSSQLSERVER service, enable mixed authentication, set sa password (sourced from SSM Parameter), configure firewall for port 1433. Much faster than full install.
 
 3. **AdventureWorksLT data** — Run the curated `saleslt-minimal.sql` (or download official LT files + instawdb.sql from GitHub raw and execute). Verify with `sqlcmd -Q "SELECT COUNT(*) FROM SalesLT.ProductCategory"`.
 
@@ -87,7 +87,26 @@ Phases (all guarded by `.done` files):
 
 9. **Health & finalization** — Simple health check (touch a file or ensure / returns 200), write `C:\bootstrap\completed.txt`, log to CloudWatch (optional agent), update SSM param with status.
 
-Total first-boot time: ~12-20 minutes (SQL install is the longest).
+Total first-boot time: ~8-15 minutes (much faster without full SQL install; the AMI already includes SQL Server Standard).
+
+### New/Improved Features in bootstrap-legacy.ps1
+
+- **Configurable .NET 2.1 URLs** at the top of the script (`$DotNetHostingUrl`, `$DotNetSdkUrl`). Update these if the archived links stop working.
+- **Optional Mixed Authentication Mode** — Controlled by two SSM parameters:
+  - `/avw/legacy/sql-enable-mixed-mode` = `true`
+  - `/avw/legacy/sql-sa-password`
+  Off by default (current app uses Windows auth via `Trusted_Connection`).
+- **Much better error handling & logging** around `dotnet publish`, IIS site creation, and SSM reads. All output goes to `C:\bootstrap\bootstrap.log`.
+- **Embedded git repo cleanup** — Inner `.git` folders removed from `dynamodb/Code examples/` folders to prevent submodule warnings on clone.
+
+### Troubleshooting the Bootstrap
+
+- View live progress: `Get-Content C:\bootstrap\bootstrap.log -Tail 30`
+- Check completion: `Test-Path C:\bootstrap\completed.txt`
+- Phase 4 (dotnet) failing → the .NET 2.1 archive URLs have probably changed. Edit the variables at the top of the script.
+- Phase 7 (IIS + conn string) issues → check that the SSM parameter `/avw/legacy/sampledbContext` exists and contains a valid connection string.
+- Site returns errors → verify the published `appsettings.json` was updated with the SSM value.
+- Want SQL Authentication instead of Windows auth? Set the two mixed-mode SSM parameters before (or after) deployment and re-run the bootstrap.
 
 ## 5. CDK Project Layout (to be implemented)
 

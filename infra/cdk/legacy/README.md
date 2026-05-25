@@ -3,7 +3,7 @@
 AWS CDK TypeScript stack that stands up the "old world" baseline:
 
 - Azure-Samples/AdventureWorks.Web (the exact 2018 ASP.NET Core 2.1 MVC + EF Core 2.1 app)
-- SQL Server Express on Windows Server 2022 EC2 (AdventureWorksLT / SalesLT schema)
+- SQL Server 2022 Standard on Windows Server 2022 EC2 (official AWS License-Included AMI, AdventureWorksLT / SalesLT schema)
 - Fronted by an Application Load Balancer
 - Fully automated (or as automated as a realistic Windows + SQL bootstrap can be)
 
@@ -36,15 +36,43 @@ npx cdk deploy --parameters AdminCidr=203.0.113.42/32   # tighten to your IP!
 - **SsmConnectCommand** — `aws ssm start-session --target i-0abc...` (preferred way to watch logs / troubleshoot without RDP).
 - **ConnStringParam** — `/avw/legacy/sampledbContext` (the EF Core connection string, updated by the bootstrap script).
 
+## Optional: SQL Mixed Authentication Mode
+
+By default the bootstrap uses Windows authentication (`Trusted_Connection=True`).
+
+If your legacy application requires SQL Authentication (username/password), you can enable mixed mode:
+
+```bash
+npx cdk deploy \
+  --parameters AdminCidr=203.0.113.42/32 \
+  --parameters EnableMixedMode=true \
+  --parameters SqlSaPassword='YourVeryStrongP@ssw0rdHere123!'
+```
+
+The parameters `EnableMixedMode` and `SqlSaPassword` are now real CloudFormation parameters.
+
+This will create two SSM parameters:
+- `/avw/legacy/sql-enable-mixed-mode` = `true`
+- `/avw/legacy/sql-sa-password`
+
+The bootstrap script will detect these on first boot and configure mixed mode + the `sa` password.
+
+**Security note**: For anything beyond demos, store the password in AWS Secrets Manager instead of SSM Parameter Store.
+
 ## What the Bootstrap Does (see docs/cutover/02-legacy-cdk-design.md for full details)
 
-1. SQL Server Express 2022 silent install + TCP 1433
-2. Load AdventureWorksLT (minimal curated T-SQL or official LT install script via GitHub raw)
-3. .NET Core 2.1.30 Hosting Bundle (for the exact Azure sample)
-4. IIS configuration + ASP.NET Core module
-5. `git clone` the Azure-Samples repo + `dotnet publish`
-6. Override `appsettings.json` connection string from SSM Parameter
-7. Start the site so `/ProductCategories`, `/Products`, `/Customers` etc. work against real SQL data
+The bootstrap script (`scripts/bootstrap-legacy.ps1`) now performs a full end-to-end setup for the SQL Server Standard AMI:
+
+1. Configure pre-installed SQL Server 2022 Standard (enable TCP, firewall, etc.)
+2. Load minimal AdventureWorksLT data
+3. Install AWS CLI v2
+4. Install .NET 2.1.30 Hosting Bundle + SDK
+5. Install and configure IIS + ASP.NET Core Module
+6. Clone the Azure sample and `dotnet publish`
+7. Pull connection string from SSM and configure the IIS site
+8. (Optional) Enable SQL mixed authentication + set `sa` password
+
+See the design doc for the complete 9-phase plan.
 
 ## Current Status (Implementation in Progress)
 
