@@ -6,12 +6,16 @@
 
 **Status**: v1.0 — Synthesizes the locked design from `docs/12-single-table-design-v1.md` and the detailed BOM work in `docs/10`, `docs/16–19`.
 
-**Diagrams included** (5 total):
+**Diagrams included** (9 total):
 - Overall modernization architecture
 - GSI overloading pattern
+- Access patterns → DynamoDB operations mapping
 - Sales Order item collection
+- Denormalization example (SalesOrderLine)
 - Bill of Materials modeling comparison
+- Temporal BOM engineering change workflow
 - Employee hierarchy comparison
+- Dual-Write + DMS cutover data flow
 
 ---
 
@@ -101,6 +105,12 @@ One of the most important techniques for keeping the total number of indexes low
 
 This approach allows the same physical GSI to efficiently serve customer history, sales rep activity, and territory reporting simply by using different partition key prefixes.
 
+### Visual: Key Access Patterns → DynamoDB Operations
+
+This diagram provides a quick reference mapping the most important business access patterns to their specific DynamoDB implementation.
+
+![Key Access Patterns to DynamoDB Operations](images/6.jpg)
+
 ---
 
 ## 4. Domain-by-Domain Mapping
@@ -126,6 +136,10 @@ The diagram below shows the most common and highest-value pattern in the system 
 ![Sales Order Item Collection in DynamoDB](images/4.jpg)
 
 **Major Decision**: Denormalize `ProductName`, `ListPrice`, and customer/salesperson names onto line items at write time. This is the single biggest performance win for order detail screens.
+
+**Visual: Denormalization in Practice**
+
+![Denormalization Example: SalesOrderLine - Relational vs DynamoDB](images/7.jpg)
 
 ### 4.2 Production – Bill of Materials (The Hardest Domain)
 
@@ -167,6 +181,10 @@ This was the most extensively redesigned area (see `docs/10`, `docs/16–19`).
 ```
 
 ![Bill of Materials Modeling Comparison - Relational vs DynamoDB](images/2.jpg)
+
+**Visual: How Engineering Changes Are Handled Over Time**
+
+![Temporal BOM Engineering Change Workflow](images/8.jpg)
 
 **GSI6 vs GSI7 Diagram**:
 
@@ -220,6 +238,10 @@ This domain was deliberately separated into its own table because hierarchy dept
 ## 5. Write Patterns & Transition Strategy
 
 You cannot simply "lift and shift" writes.
+
+**Visual: Complete Cutover Data Flow**
+
+![Dual-Write + DMS Cutover Data Flow](images/9.jpg)
 
 ### Dual-Write Layer (`src/Avw.DualWrite`)
 
