@@ -10,7 +10,7 @@ It is built around the well-known **AdventureWorks** database and uses the exact
 
 ### 1. The "Old World" (Section 2 – Fully Reproducible via CDK)
 - **infra/cdk/legacy/** — AWS CDK TypeScript stack that stands up the legacy environment:
-  - Windows Server 2022 EC2 with SQL Server Express
+  - Windows Server 2022 EC2 with **SQL Server 2022 Standard** (official AWS License-Included AMI)
   - The exact Azure-Samples/AdventureWorks.Web (ASP.NET Core 2.1 + EF Core 2.1) application
   - AdventureWorksLT (SalesLT schema) loaded with representative data
   - Application Load Balancer in front
@@ -44,11 +44,14 @@ This is explicitly designed as a **brownfield** reference — not a greenfield d
 
 ## Current Status (May 2026)
 
-- ✅ Legacy environment design + CDK skeleton + initial bootstrap scripts (Section 2)
+- ✅ Legacy environment design + CDK (SQL Server Standard + full bootstrap)
 - ✅ Complete DynamoDB single-table v1 design + supporting artifacts (locked decisions)
-- ✅ Cutover architecture and high-level runbook direction (Section 4 + live cutover approach)
-- 🚧 Full automated legacy bootstrap PowerShell (next priority)
-- 🚧 Detailed cutover runbook + dual-write .NET examples
+- ✅ Data loader (Party + Core tables with all GSIs + time-aware BOM + validation)
+- ✅ Cutover architecture and high-level runbook direction
+- ✅ **Dual-Write Layer** (Phase 3 — complete reference implementation)
+- 🚧 **Strangler Fig / Routing Layer** (Phase 4 — core abstractions + strategies + shadow execution + ASP.NET Core sample)
+- 🚧 **Data Synchronization (DMS + CDC)** (Phase 5 — documentation + samples + CDK infrastructure + cutover runbook)
+- 🚧 Detailed cutover runbook
 - 🚧 Modern .NET 8 reference implementation against the DynamoDB design
 
 ## Getting Started with the Legacy Environment

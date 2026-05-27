@@ -77,7 +77,8 @@ This split provides a pragmatic balance between the benefits of single-table des
 | **GSI3-TerritoryOrders**       | `TERRITORY#<TerritoryID>`         | `ORDER#<OrderDate>#<SalesOrderID>`          | S5                        | ALL        | Medium   | Can be deferred |
 | **GSI4-ProductInventory**      | `PRODUCT#<ProductID>`             | `INVENTORY#<LocationID>`                    | P4                        | ALL        | High     | Inventory by product |
 | **GSI5-ProductWorkOrders**     | `PRODUCT#<ProductID>`             | `WORKORDER#<DueDate>#<WorkOrderID>`         | P6                        | ALL        | Medium   | Work orders per product |
-| **GSI6-ActiveBOM**             | `PATH_PREFIX#<PathPrefix>`        | `BOM#<ComponentID>`                         | P1, P2 (current state)    | KEYS_ONLY or selective | High     | Active BOM relationships only |
+| **GSI6-ActiveBOM**             | `PATH_PREFIX#<PathPrefix>`        | `BOM#<ComponentID>`                         | P1 (current only)         | KEYS_ONLY or selective | High     | **Only rows where EndDate IS NULL**. Stable sparse GSI for operational "current" explosions. |
+| **GSI7-BomWhereUsed**          | `COMPONENT#<ComponentID>`         | `ASSEMBLY#<ProductAssemblyID>#<StartDate>`  | P2 (current + historical) | INCLUDE                | High     | Reverse where-used. See dedicated design in `docs/17-gsi7-reverse-where-used.md`. |
 
 ### AdventureWorks-Party – Recommended GSIs
 
@@ -88,7 +89,7 @@ This split provides a pragmatic balance between the benefits of single-table des
 | **GSI3-PersonSearch**            | `SEARCH#<Value>` (overloaded)    | `PERSON#<BusinessEntityID>`         | H4, H8                 | INCLUDE    | Medium   | Basic search (consider OpenSearch) |
 | **GSI4-ManagerDirectReports**    | `MANAGER#<ManagerID>`            | `EMPLOYEE#<BusinessEntityID>`       | H2 (direct only)       | ALL        | Low      | Optional lightweight GSI |
 
-**Current Recommendation**: Start with **5 GSIs in Core** and **2 GSIs in Party**. Add others based on measured usage.
+**Current Recommendation**: Start with the 7 GSIs defined above (5 in Core + 2 in Party). GSI6 and GSI7 are the two BOM-specific indexes. Add more only after measuring real workload and cost. See `docs/17-gsi7-reverse-where-used.md` for the full reverse where-used design.
 
 ---
 
@@ -117,11 +118,12 @@ This split provides a pragmatic balance between the benefits of single-table des
 - `ManagerID` attribute + GSI for direct reports and simple upward queries
 - `GSI1-EmployeeReports` (using `PATH_PREFIX#`) for efficient subtree queries
 
-### BOM Hierarchy (Time-Aware Hybrid)
-- Same Materialized Path technique as Employee
-- `StartDate` / `EndDate` stored on every relationship
-- Dedicated **GSI6-ActiveBOM** for current-state queries
-- Historical "as of" queries use the structural path + date filtering
+### BOM Hierarchy (Pragmatic Temporal Hybrid)
+- Materialized Path (`Path` + `PathPrefix`) for structural traversal (best-effort, not versioned per date range)
+- `StartDate` / `EndDate` stored on every relationship item
+- **GSI6-ActiveBOM** is a *stable sparse index* containing **only** relationships where `EndDate IS NULL`
+- True historical "as of @CheckDate" explosions (P1) query the base table partition for the assembly + apply a date filter in the application (acceptable at AdventureWorks scale)
+- Reverse where-used (P2) will use a lightweight reverse GSI (GSI7) when implemented
 
 ---
 
@@ -160,7 +162,7 @@ These four decisions have been formally locked as of 2026-05-24:
 
 1. **GSI Projection Strategy** — Start with `ALL` projection for v1. We will optimize later once we have real usage data and cost visibility.
 2. **Strength of GSI1 consistency** — Use strong consistency. The GSI1 summary item will be written inside the same `TransactWriteItems` when creating an order.
-3. **Historical BOM queries** — Accept post-filtering (or lightweight client-side filtering) for historical “as of” date BOM explosions in v1. A more advanced temporal solution can be added later if needed.
+3. **Historical BOM queries** — Accept base-table partition query + application-side date filter for historical “as of” BOM explosions in v1 (see revised BOM design in docs/10). GSI6 only supports current-state (EndDate IS NULL). This is an explicit, accepted trade-off for v1.
 4. **Maximum acceptable GSIs** — Target a maximum of **5 GSIs in Core + 2 GSIs in Party** for v1. Workloads beyond this should trigger serious evaluation of OpenSearch or analytics paths.
 
 Any future changes to these decisions will be explicitly versioned (e.g., v1.1 or v2).

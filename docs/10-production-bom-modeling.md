@@ -110,21 +110,48 @@ This can be simpler if "as of" queries are infrequent compared to current-state 
 
 ---
 
-## Recommended Approach for AdventureWorks BOM
+## Recommended Approach for AdventureWorks BOM (Revised June 2026)
 
-**Primary Recommendation**: **Time-Aware Hybrid (Materialized Path + Dedicated Active GSI)**
+**Primary Recommendation (Pragmatic + Book-Aligned)**: **Structural History in Base Table + Stable Sparse "Current" GSI + Explicit Historical Filter**
 
-**Details**:
+After deeper analysis against *The DynamoDB Book* patterns (Ch 11 hierarchical data + Ch 21/22 temporal/versioned examples), the previous recommendation had several practical and correctness problems.
 
-- Use the same style as Employee for the structural hierarchy (Materialized Path in sort key + `PathPrefix`).
-- Add `StartDate` and `EndDate` as first-class attributes.
-- Create a **GSI-BOM-Active** that projects only relationships where the component is active *as of the current date* (or use application logic / Streams to maintain "active" status).
-- For true historical `as of @CheckDate` queries:
-  - Query the structural GSI with `begins_with`.
-  - Apply a filter on the date range client-side or in a Lambda if the result set is large.
-  - Alternatively, accept the extra read cost for historical queries (they are often less frequent than current-state explosions).
+### Core Problems Identified in the Original Draft
 
-This balances the needs of P1 (with date) and P2 (where-used) while keeping the model consistent with the Employee hierarchy.
+1. **Path building ignored time completely** (`BuildBomPaths` built one tree across all historical versions). This makes both forward explosion and reverse where-used incorrect for any date other than "whatever was current at load time."
+2. **GSI6 "ActiveBOM" population was load-time only** using `DateTime.UtcNow`. This is fundamentally fragile:
+   - Different results on every reload
+   - Future-dated changes invisible
+   - Historical versions (with EndDate in the past) are never in the GSI
+3. No clean support for true point-in-time "as of @CheckDate" (the most important P1 pattern).
+
+### Corrected Recommended Design
+
+**Tier 1 – Current / Operational State (most common use)**
+- Sparse GSI6 (`ActiveBOM`) that **only** contains relationships where `EndDate IS NULL` (truly open/current relationships).
+- This GSI is stable across reloads and excellent for "current explosion" queries (P1 with no date or "today").
+- Ideally maintained ongoing via DynamoDB Streams + Lambda rather than one-time loader logic.
+
+**Tier 2 – Full Structural + Temporal History (base table)**
+- Keep every BOM relationship with its full `StartDate`/`EndDate`.
+- PK: `PRODUCT#<ProductAssemblyID>`
+- SK: `BOM#<StartDate:yyyy-MM-dd>#<ComponentID>`
+- Store `Path` and `PathPrefix` as **best-effort structural** information (computed ignoring dates for simplicity given AdventureWorks data volume).
+- For any historical "as of @CheckDate" query: Query the assembly's partition + apply a small date-range filter in the application. With only ~2,679 total BOM rows, this is fast and perfectly acceptable.
+
+**Tier 3 – Heavy Historical Analysis**
+- For deep cost roll-ups (P9) or frequent historical explosions across many dates → export snapshots or use S3 + Athena.
+
+**Reverse Where-Used (P2)**
+See the dedicated design document: `docs/17-gsi7-reverse-where-used.md`
+
+**Summary of the recommended approach**:
+- GSI7PK = `COMPONENT#<ComponentID>`
+- GSI7SK = `ASSEMBLY#<ProductAssemblyID>#<StartDate>`
+- Projection = INCLUDE (lightweight)
+- Supports both current and historical where-used queries via date filtering on the sort key.
+
+This is now treated as a first-class high-priority addition (see roadmap item 1.1 in `docs/16`).
 
 ---
 

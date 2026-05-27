@@ -140,7 +140,9 @@ This demonstrates the item collection for an order.
 
 ---
 
-### 1.3 BOM Relationship (P1/P2)
+> **Important**: See the revised BOM design in docs/10-production-bom-modeling.md (June 2026). GSI6 is now a stable sparse index for *only* relationships where `EndDate IS NULL`. Historical point-in-time explosions always require a base table query + date filter.
+
+### 1.3 BOM Relationship – Current Active Version (will appear in GSI6)
 
 ```json
 {
@@ -150,15 +152,45 @@ This demonstrates the item collection for an order.
   "ProductAssemblyID": 771,
   "ComponentID": 772,
   "StartDate": "2024-01-01",
-  "EndDate": null,
+  "EndDate": null,                    // <-- This row qualifies for GSI6
   "PerAssemblyQty": 1.00,
   "BOMLevel": 1,
   "UnitMeasureCode": "EA",
   "Path": "771#772",
   "PathPrefix": "771#",
-  "ModifiedDate": "2024-01-01T00:00:00Z"
+  "ModifiedDate": "2024-01-01T00:00:00Z",
+
+  // GSI6-ActiveBOM (only present because EndDate IS NULL)
+  "GSI6PK": "PATH_PREFIX#771#",
+  "GSI6SK": "BOM#772"
 }
 ```
+
+### 1.4 BOM Relationship – Historical Version (NOT in GSI6)
+
+```json
+{
+  "PK": "PRODUCT#771",
+  "SK": "BOM#2020-01-01#772",
+  "EntityType": "BillOfMaterials",
+  "ProductAssemblyID": 771,
+  "ComponentID": 772,
+  "StartDate": "2020-01-01",
+  "EndDate": "2023-12-31",            // <-- Ended → does NOT appear in GSI6
+  "PerAssemblyQty": 1.00,
+  "BOMLevel": 1,
+  "UnitMeasureCode": "EA",
+  "Path": "771#772",
+  "PathPrefix": "771#",
+  "ModifiedDate": "2023-12-31T00:00:00Z"
+
+  // No GSI6PK/GSI6SK because EndDate has a value
+}
+```
+
+**Query Notes (per revised BOM design in docs/10):**
+- Current explosion for product 771 → Use GSI6 with `begins_with(PATH_PREFIX#771#)`
+- Historical explosion "as of 2022-06-01" → Query base table PK=`PRODUCT#771`, filter items where StartDate ≤ 2022-06-01 AND (EndDate IS NULL OR EndDate > 2022-06-01)
 
 ---
 

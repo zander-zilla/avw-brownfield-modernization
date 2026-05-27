@@ -256,21 +256,201 @@ public async Task<List<Employee>> GetManagementChainAsync(int employeeId)
 
 ---
 
-## 4. Notes & Best Practices
+## 4. Production / BOM Examples
+
+> **Important**: The current BOM design (as of June 2026) uses a pragmatic approach:
+> - GSI6 only contains **currently active** relationships (`EndDate IS NULL`).
+> - Historical "as of" explosions use the base table + application-side date filtering.
+> See `docs/10-production-bom-modeling.md` and `docs/16-bom-improvement-roadmap.md` for details.
+
+### P1 – Current BOM Explosion (using GSI6)
+
+```csharp
+public async Task<List<BomComponent>> GetCurrentBomExplosionAsync(int productAssemblyId)
+{
+    // Step 1: Get the assembly's PathPrefix (from the Product or a cached reference)
+    // For simplicity we assume we already know or can look up the PathPrefix for this product.
+
+    var request = new QueryRequest
+    {
+        TableName = CoreTable,
+        IndexName = "GSI6-ActiveBOM",
+        KeyConditionExpression = "GSI6PK = :pk AND begins_with(GSI6SK, :prefix)",
+        ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+        {
+            { ":pk", new AttributeValue { S = $"PATH_PREFIX#{productAssemblyId}#" } },
+            { ":prefix", new AttributeValue { S = "BOM#" } }
+        },
+        ScanIndexForward = true
+    };
+
+    var response = await client.QueryAsync(request);
+
+    return response.Items
+        .Select(MapToBomComponent)
+        .OrderBy(c => c.BomLevel)
+        .ThenBy(c => c.ComponentId)
+        .ToList();
+}
+```
+
+### P1 – Historical "As Of" BOM Explosion
+
+```csharp
+public async Task<List<BomComponent>> GetBomAsOfAsync(int productAssemblyId, DateTime checkDate)
+{
+    // Query the full history for this assembly from the base table
+    var request = new QueryRequest
+    {
+        TableName = CoreTable,
+        KeyConditionExpression = "PK = :pk AND begins_with(SK, :skPrefix)",
+        ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+        {
+            { ":pk", new AttributeValue { S = $"PRODUCT#{productAssemblyId}" } },
+            { ":skPrefix", new AttributeValue { S = "BOM#" } }
+        }
+    };
+
+    var response = await client.QueryAsync(request);
+
+    var checkDateStr = checkDate.ToString("yyyy-MM-dd");
+
+    return response.Items
+        .Where(item =>
+        {
+            var start = item["StartDate"].S;
+            var endAttr = item.TryGetValue("EndDate", out var e) ? e.S : null;
+
+            // Active on checkDate if: StartDate <= checkDate AND (no EndDate OR EndDate > checkDate)
+            return string.Compare(start, checkDateStr) <= 0 &&
+                   (endAttr == null || string.Compare(endAttr, checkDateStr) > 0);
+        })
+        .Select(MapToBomComponent)
+        .OrderBy(c => c.BomLevel)
+        .ThenBy(c => c.ComponentId)
+        .ToList();
+}
+```
+
+### P2 – Reverse Where-Used using GSI7 (Recommended)
+
+Now that GSI7-BomWhereUsed is implemented, this is the proper and efficient way to answer “which assemblies use this component?”
+
+```csharp
+public async Task<List<BomUsage>> GetWhereUsedAsync(int componentId, DateTime? asOf = null)
+{
+    var request = new QueryRequest
+    {
+        TableName = CoreTable,
+        IndexName = "GSI7-BomWhereUsed",
+        KeyConditionExpression = "GSI7PK = :pk",
+        ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+        {
+            { ":pk", new AttributeValue { S = $"COMPONENT#{componentId}" } }
+        }
+    };
+
+    var response = await client.QueryAsync(request);
+
+    var results = response.Items
+        .Select(MapToBomUsage)
+        .ToList();
+
+    if (asOf.HasValue)
+    {
+        var checkStr = asOf.Value.ToString("yyyy-MM-dd");
+        results = results
+            .Where(u =>
+                string.Compare(u.StartDate, checkStr) <= 0 &&
+                (u.EndDate == null || string.Compare(u.EndDate, checkStr) > 0))
+            .ToList();
+    }
+
+    return results;
+}
+```
+
+### Helper Mapper Methods (BOM)
+
+```csharp
+private static BomComponent MapToBomComponent(Dictionary<string, AttributeValue> item)
+{
+    return new BomComponent
+    {
+        ComponentId = int.Parse(item["ComponentID"].N),
+        ProductAssemblyId = item.TryGetValue("ProductAssemblyID", out var pa) && !pa.NULL 
+            ? int.Parse(pa.N) : (int?)null,
+        StartDate = item["StartDate"].S,
+        EndDate = item.TryGetValue("EndDate", out var ed) && !ed.NULL ? ed.S : null,
+        PerAssemblyQty = decimal.Parse(item["PerAssemblyQty"].N),
+        BomLevel = short.Parse(item["BOMLevel"].N),
+        UnitMeasureCode = item["UnitMeasureCode"].S,
+        Path = item.TryGetValue("Path", out var p) ? p.S : null
+    };
+}
+
+private static BomUsage MapToBomUsage(Dictionary<string, AttributeValue> item)
+{
+    return new BomUsage
+    {
+        AssemblyId = int.Parse(item["ProductAssemblyID"].N),
+        ComponentId = int.Parse(item["ComponentID"].N),
+        StartDate = item["StartDate"].S,
+        EndDate = item.TryGetValue("EndDate", out var ed) && !ed.NULL ? ed.S : null,
+        PerAssemblyQty = decimal.Parse(item["PerAssemblyQty"].N),
+        BomLevel = short.Parse(item["BOMLevel"].N)
+    };
+}
+```
+
+### Example Model Classes
+
+```csharp
+public class BomComponent
+{
+    public int ComponentId { get; set; }
+    public int? ProductAssemblyId { get; set; }
+    public string StartDate { get; set; } = "";
+    public string? EndDate { get; set; }
+    public decimal PerAssemblyQty { get; set; }
+    public short BomLevel { get; set; }
+    public string UnitMeasureCode { get; set; } = "";
+    public string? Path { get; set; }
+}
+
+public class BomUsage
+{
+    public int AssemblyId { get; set; }
+    public int ComponentId { get; set; }
+    public string StartDate { get; set; } = "";
+    public string? EndDate { get; set; }
+    public decimal PerAssemblyQty { get; set; }
+    public short BomLevel { get; set; }
+}
+```
+
+---
+
+## 5. Notes & Best Practices
 
 - Use the low-level client for single-table designs (more control over keys and expressions).
 - Consider creating thin repository or "Document" classes per major access pattern rather than one giant repository.
 - For transactions, always keep the number of items well under the 100-item limit.
 - Cache frequently accessed reference data (Products, Territories, etc.) in memory or a distributed cache.
+- **BOM-specific**: Always be explicit about whether you are querying "current" state (GSI6) or a historical point-in-time (base table + date filter).
 
 ---
 
-**Next**
+**Status**: Actively expanding based on the BOM Improvement Roadmap (`docs/16-bom-improvement-roadmap.md`).
 
-Would you like me to continue with:
+Completed in recent work:
+- GSI6 + GSI7 infrastructure (CDK + loader population + backfill)
+- Enhanced validation for BOM indexes
+- Initial + improved BOM query examples (current, historical, and GSI7 reverse where-used)
 
-- More .NET examples (e.g., full repository pattern, pagination helper, update patterns)?
-- The **Data Loading Strategy** document (how to transform the existing AdventureWorks CSVs)?
-- Something else?
+Next high-value items on the roadmap:
+- Document BOM change write patterns (3.1)
+- Performance & cost baseline for BOM queries (4.2)
+- More examples (Work Orders, Inventory, cost roll-ups)
 
-Just let me know.
+Let me know which one to tackle next.

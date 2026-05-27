@@ -96,7 +96,7 @@ The CSVs are clean and well-structured, making them relatively easy to parse in 
 
 **Key Challenges**:
 - Denormalizing names onto orders and order lines.
-- Building the BOM `Path` / `PathPrefix` (with temporal handling).
+- Building the BOM `Path` / `PathPrefix` (structural only; temporal correctness requires date filtering at query time).
 - Maintaining referential integrity via IDs (not DynamoDB foreign keys).
 
 **Recommended Approach**:
@@ -126,18 +126,20 @@ This is the most complex part of the load.
 
 **Tip**: Use a dictionary for fast parent lookups. The AdventureWorks org chart is small (~300 employees), so you can easily do this in memory.
 
-### BOM Hierarchy (Time-Aware)
+### BOM Hierarchy (Pragmatic Temporal)
 
-Similar process, but with added complexity:
+The loader builds structural `Path`/`PathPrefix` using a recursive graph (see `HierarchyBuilder.BuildBomPaths`).
 
-- Each BOM relationship has its own `StartDate` / `EndDate`.
-- You must build paths **per effective version**.
-- For the `GSI6-ActiveBOM`, only project relationships where the current date falls between `StartDate` and `EndDate` (or `EndDate` is null).
+**Important limitations (as of June 2026 revision)**:
+- Paths are **not versioned per effective date range**. They represent the latest known structural relationships.
+- `GSI6-ActiveBOM` should only be populated for rows where `EndDate IS NULL` (stable "current" relationships). Do **not** use `DateTime.UtcNow` for this decision during loading.
+- True historical "as of" explosions must always apply a date filter after querying the base table, regardless of what is in GSI6.
 
-**Recommendation**: 
-- Load all BOM relationships first.
-- Build paths using the same recursive approach as Employee.
-- When writing, decide whether to also write a lightweight “active” version for the GSI.
+**Recommendation**:
+- Load all BOM relationships.
+- Build best-effort structural paths (ignoring dates for simplicity on this dataset).
+- Only write GSI6 keys for rows with `EndDate IS NULL`.
+- Document clearly that historical P1 queries require application-side date filtering.
 
 ---
 

@@ -1,7 +1,7 @@
 # AdventureWorks to DynamoDB – Entity Chart
 
-**Current Phase**: Sales Domain Focused Modeling (First Cut)  
-**Date**: 2026-05-24  
+**Current Phase**: Sales + Production (BOM) Focused Modeling  
+**Date**: 2026-06 (updated after BOM deep dive)  
 **Methodology**: Following *The DynamoDB Book* by Alex DeBrie
 
 ---
@@ -28,6 +28,15 @@ Supporting entities (Person, Product, etc.) are included only to the extent they
 | **SalesPerson**     | Sales rep performance & assignment       | `SALESPERSON#<BusinessEntityID>`    | `METADATA`                      | SalesYTD, SalesLastYear, CommissionPct, Bonus, TerritoryID        | Needed for performance dashboards and order attribution                           | S3, S4, S5, S11                           | Linked to Person |
 | **SalesTerritory**  | Sales territory                          | `TERRITORY#<TerritoryID>`           | `METADATA`                      | Name, CountryRegionCode, Group                                    | Used for territory-level reporting                                                | S3, S5                                    | Reference data |
 | **Address**         | Physical addresses (Ship-To, Bill-To)    | `ADDRESS#<AddressID>`               | `METADATA`                      | AddressLine1, AddressLine2, City, StateProvinceID, PostalCode     | Addresses are multi-valued. Will often be denormalized onto Orders                | S1, S7                                    | Candidate for embedding on Orders |
+
+## Production Domain – Bill of Materials (Added June 2026)
+
+| Entity                  | Description                                      | PK Template                     | SK Template                          | Attributes to Store                                      | Why This Structure?                                                                 | Access Patterns Primarily Served | Notes / Open Questions |
+|-------------------------|--------------------------------------------------|---------------------------------|--------------------------------------|----------------------------------------------------------|-------------------------------------------------------------------------------------|----------------------------------|------------------------|
+| **Product** (anchor)    | Product master (already in Sales)                | `PRODUCT#<ProductID>`           | `METADATA`                           | Name, StandardCost, ListPrice, etc.                      | Acts as the partition anchor for BOM relationships                                  | P1, P2, P3, P4, P7               | Shared with Sales |
+| **BillOfMaterials**     | Component relationship with effective dating     | `PRODUCT#<ProductAssemblyID>`   | `BOM#<StartDate>#<ComponentID>`      | ComponentID, StartDate, EndDate, PerAssemblyQty, BOMLevel, UnitMeasureCode, Path, PathPrefix | Full history preserved. GSI6 only for currently active (`EndDate IS NULL`)         | P1 (current + historical), P2    | See revised design in docs/10 and roadmap in docs/16 |
+| **ProductInventory**    | Inventory at a location                          | `PRODUCT#<ProductID>`           | `INVENTORY#<LocationID>`             | Quantity, Shelf, Bin, SafetyStockLevel, ReorderPoint     | Supports P4 (inventory by product) via GSI4                                         | P4, P8                           | Uses GSI4-ProductInventory |
+| **WorkOrder**           | Manufacturing work order                         | `PRODUCT#<ProductID>`           | `WORKORDER#<DueDate>#<WorkOrderID>`  | OrderQty, StockedQty, StartDate, EndDate, Status         | Time-based queries per product via GSI5                                             | P6                               | Uses GSI5-ProductWorkOrders |
 
 ---
 
