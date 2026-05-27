@@ -1,0 +1,31 @@
+{
+  "name": "avw-modern-cdk",
+  "version": "0.1.0",
+  "description": "AWS CDK stack for AdventureWorks modern DynamoDB infrastructure (Core + Party tables)",
+  "bin": {
+    "modern": "bin/modern.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w",
+    "test": "echo 'No tests yet'",
+    "cdk": "cdk",
+    "synth": "cdk synth",
+    "deploy": "cdk deploy",
+    "destroy": "cdk destroy"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "aws-cdk": "^2.149.0",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.4"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.149.0",
+    "constructs": "^10.0.0"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

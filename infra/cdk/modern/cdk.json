@@ -1,0 +1,10 @@
+{
+  "app": "npx ts-node --prefer-ts-exts bin/modern.ts",
+  "watch": {
+    "include": ["**"],
+    "exclude": ["README.md", "cdk.out/**", "node_modules/**"]
+  },
+  "context": {
+    "@aws-cdk/core:target-partitions": ["aws"]
+  }
+}

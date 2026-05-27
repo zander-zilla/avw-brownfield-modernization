@@ -29,13 +29,18 @@ cdk.context.json
 *.d.ts.map
 
 # --- .NET / C# build artifacts (future modern side) ---
-bin/
-obj/
+**/[Bb]in/
+**/[Oo]bj/
 *.user
 *.suo
 .vs/
 *.csproj.user
 packages/
+
+# Exception: Allow standard tool entrypoint directories used by CDK, Serverless Framework, etc.
+# These "bin/" folders contain the CLI entry point (e.g. bin/modern.ts), not build output.
+!**/infra/**/bin/
+!**/bin/modern.ts
 
 # --- Python (if any future loaders / analyzers) ---
 __pycache__/
