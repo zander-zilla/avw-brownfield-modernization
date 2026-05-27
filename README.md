@@ -54,31 +54,41 @@ This is explicitly designed as a **brownfield** reference — not a greenfield d
 - 🚧 Detailed cutover runbook
 - 🚧 Modern .NET 8 reference implementation against the DynamoDB design
 
-## Getting Started with the Legacy Environment
+## Getting Started
+
+**New to the project?** Start here:
+
+→ **[docs/00-getting-started.md](docs/00-getting-started.md)** — Complete setup guide for a new machine with AWS access.
+
+This guide walks you through prerequisites, CDK bootstrapping, deploying the legacy environment, the modern DynamoDB side, loading data, and common workflows.
+
+### Quick Legacy Deploy (for experienced users)
 
 ```bash
 cd infra/cdk/legacy
 npm install
 npm run build
-npx cdk synth
-
-# Deploy the old monolith (Windows + SQL + the real Azure sample app)
 npx cdk deploy --parameters AdminCidr=$(curl -s https://checkip.amazonaws.com)/32
 ```
 
-See the cutover docs for expected bootstrap time (~15-20 min first run) and how to connect via SSM Session Manager.
+See the cutover docs for expected bootstrap time and how to connect via SSM Session Manager.
 
 ## Project Structure
 
 ```
 ├── docs/
-│   ├── 01-15-*.md                 # Full DynamoDB design process & locked v1
-│   └── cutover/                   # Section 2 + live cutover documentation
-├── infra/cdk/legacy/              # CDK TypeScript for the legacy baseline
+│   ├── 00-getting-started.md      # ← Start here on a new machine
+│   ├── 01-20-*.md                 # Full DynamoDB design process, mapping guide, etc.
+│   └── cutover/                   # Legacy deploy + live cutover documentation
+├── infra/cdk/
+│   ├── legacy/                    # Windows + SQL Server 2022 environment
+│   ├── modern/                    # DynamoDB Core + Party tables + GSIs
+│   └── dms/                       # DMS CDC infrastructure
+├── tools/avw-data-loader/         # Powerful data loading + synthetic data + benchmarks
+├── src/                           # DualWrite + StranglerFig .NET libraries
 ├── sql/
 │   ├── adventure-works/           # Full OLTP + DW install scripts + CSVs
-│   └── adventure-workslt/         # Minimal SalesLT seed for the Azure sample
-├── dynamodb/                      # The DynamoDB Book (v1.0.1) + code examples (reference only)
+│   └── adventure-workslt/         # Minimal SalesLT seed
 └── scripts/                       # Shared automation (growing)
 ```
 
