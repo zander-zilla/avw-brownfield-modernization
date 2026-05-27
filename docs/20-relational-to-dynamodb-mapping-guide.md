@@ -6,7 +6,7 @@
 
 **Status**: v1.0 — Synthesizes the locked design from `docs/12-single-table-design-v1.md` and the detailed BOM work in `docs/10`, `docs/16–19`.
 
-**Diagrams included** (10 total):
+**Diagrams included** (11 total):
 - Overall modernization architecture
 - GSI overloading pattern
 - Access patterns → DynamoDB operations mapping
@@ -17,10 +17,13 @@
 - Employee hierarchy comparison
 - Dual-Write + DMS cutover data flow
 - Warning signs your DynamoDB model is under stress
+- DynamoDB Security Architecture overview
 
 **New major sections added in this update**:
 - Analytics & Search Escape Hatch
 - When the Model Breaks – Anti-Patterns and Limits (lessons from the BOM deep dive)
+- Security Model Mapping
+- Attribute Type & Data Conversion Guide
 
 ---
 
@@ -339,7 +342,7 @@ You cannot simply "lift and shift" writes.
 
 Even with excellent upfront modeling using *The DynamoDB Book* methodology, real workloads eventually push the boundaries. The BOM deep-dive (see `docs/10`, `docs/16–19`) taught us several hard lessons.
 
-### 7.1 Warning Signs That Your Design Is Under Stress
+### 8.1 Warning Signs That Your Design Is Under Stress
 
 Watch for these symptoms in production or during load testing:
 
@@ -352,7 +355,7 @@ Watch for these symptoms in production or during load testing:
 
 ![Warning Signs Your DynamoDB Model Is Under Stress](images/10.jpg)
 
-### 7.2 Specific Anti-Patterns We Encountered
+### 8.2 Specific Anti-Patterns We Encountered
 
 **Anti-Pattern 1: Forcing deep historical temporal queries into GSIs**
 - **Symptom**: Trying to answer "What was the exact BOM structure on 2024-06-15?" efficiently for arbitrary dates using only indexes.
@@ -371,7 +374,7 @@ Watch for these symptoms in production or during load testing:
 - **Symptom**: Building extremely complex queries or materializing huge result sets in Lambda just to avoid standing up Athena or OpenSearch.
 - **Lesson**: The two-table + 7 GSI design is deliberately bounded. The escape hatches exist for a reason.
 
-### 7.3 Practical Guidance – When to Evolve the Model
+### 8.3 Practical Guidance – When to Evolve the Model
 
 | Situation                                      | Recommended Evolution                              | Example from This Project |
 |-----------------------------------------------|----------------------------------------------------|---------------------------|
@@ -385,7 +388,99 @@ The v1 design is intentionally **not** trying to be the last system a team will 
 
 ---
 
-## 9. How to Use This Document
+## 9. Security Model Mapping
+
+Security is one of the areas where the mental model shift from SQL Server to DynamoDB is largest. The relational world uses roles, schemas, row-level security policies, and column-level permissions. DynamoDB uses a completely different (and often more powerful) model based on IAM, resource policies, and fine-grained access control.
+
+### 9.1 Core Concepts Comparison
+
+| Relational Concept                  | DynamoDB Equivalent                                      | Notes |
+|------------------------------------|----------------------------------------------------------|-------|
+| Database / Schema roles            | IAM Roles + Policies                                     | Much more granular and auditable |
+| Row-Level Security (RLS)           | IAM Condition Keys + Fine-Grained Access Control (FGAC) + ABAC | Can be done at item or attribute level |
+| Column-Level Security              | ProjectionExpression + IAM conditions on specific attributes | Or use separate tables with different permissions |
+| View-based security                | Separate GSIs or secondary tables with restricted access | Common pattern for customer vs internal views |
+| Encryption at rest                 | AWS KMS (customer-managed or AWS-managed keys)           | Per-table or per-item with client-side encryption |
+| Encryption in transit              | TLS (always on for DynamoDB)                             | Standard |
+| Auditing                           | AWS CloudTrail + DynamoDB Streams + Athena queries       | Very strong native capability |
+
+### 9.2 Recommended Patterns for AdventureWorks
+
+**Pattern 1: Least-Privilege IAM Roles per Workload**
+- Create distinct roles for:
+  - `DataLoaderRole` (already defined in the CDK stack)
+  - `OrderServiceRole` (can only read/write orders + limited customer data)
+  - `ReportingRole` (read-only on specific GSIs or exported data)
+  - `StranglerFigRouterRole` (very narrow permissions during cutover)
+
+**Pattern 2: Attribute-Based Access Control (ABAC)**
+- Use tags on IAM roles and conditions on DynamoDB items (e.g., `TenantID`, `Region`, `Sensitivity`).
+- Example: A sales rep can only see orders where `SalesPersonID` matches their identity (passed via `PrincipalTag`).
+
+**Pattern 3: Customer Data Isolation**
+- During the dual-write period, use different IAM conditions or even separate GSIs/tables for internal vs customer-facing views.
+- Strongly consider client-side encryption for sensitive fields (credit cards, personal data) using AWS Encryption SDK.
+
+**Pattern 4: Audit Everything**
+- Enable CloudTrail data events for DynamoDB (can be expensive — start with management events + Streams).
+- Use DynamoDB Streams + Lambda to feed a security/audit log into S3 or OpenSearch.
+
+### 9.3 Common Pitfalls
+
+- Assuming "if they can call the API they can read everything" (very common mistake when moving from SQL).
+- Relying only on application-level authorization without IAM guardrails.
+- Not planning for cross-account access or future partner integrations.
+
+**Recommendation**: Treat IAM policy design as a first-class part of the data modeling exercise, not an afterthought.
+
+**Visual: Security Architecture Overview**
+
+![DynamoDB Security Architecture for AdventureWorks Modernization](images/11.jpg)
+
+---
+
+## 10. Attribute Type & Data Conversion Guide
+
+One of the most practical references teams need when modernizing is a clear mapping of SQL Server data types to DynamoDB types, along with recommended handling for precision, dates, and special types.
+
+### 10.1 Core Type Mapping
+
+| SQL Server Type              | Recommended DynamoDB Type     | Notes & Gotchas |
+|-----------------------------|-------------------------------|-----------------|
+| `int`, `bigint`             | Number (N)                    | DynamoDB Numbers have arbitrary precision but are stored as strings in JSON |
+| `decimal(19,4)` / `money`   | Number (N) or String (S)      | **Critical**: Use String for financial values to avoid floating-point precision loss. Store as "1234.5600" |
+| `datetime2`, `datetime`     | String (ISO 8601) or Number (epoch ms) | Prefer ISO strings for readability (e.g. "2024-06-15T14:30:00Z"). Use epoch for high-performance time-range queries |
+| `uniqueidentifier`          | String (S)                    | Store as canonical GUID string |
+| `nvarchar`, `varchar`       | String (S)                    | Watch for size limits (400KB per item total) |
+| `varbinary(max)`            | Binary (B) or S3 reference    | Large blobs should go to S3 with reference in DynamoDB |
+| `bit`                       | Boolean (BOOL) or Number (0/1)| Boolean is clearer for most cases |
+| `xml`                       | String (S) or Map (M)         | Convert to JSON/Map when possible for queryability |
+| `geography` / `geometry`    | String (WKT) or Map           | Or store in OpenSearch for spatial queries |
+| `hierarchyid`               | String (materialized path)    | This is exactly why we use `Path` + `PathPrefix` in Employee and BOM |
+
+### 10.2 Special Handling Recommendations
+
+**Financial / Money Values**
+- Always store as String with fixed decimal places.
+- Perform calculations in application code or using Decimal types in .NET.
+- Never rely on DynamoDB Number type for money.
+
+**Dates and Time**
+- Store all timestamps in UTC.
+- Use ISO 8601 strings for most cases.
+- For time-series data (e.g. order history), use epoch milliseconds in the sort key when you need efficient range scans.
+
+**Null vs Absent**
+- In DynamoDB, an absent attribute is different from a `null` value.
+- Be consistent: either always include the attribute (even if null) or omit it entirely.
+
+### 10.3 .NET Conversion Helpers
+
+The `src/Avw.DualWrite` and data loader already contain some conversion logic. Teams should centralize type conversion in a shared `DynamoDbTypeMapper` or similar utility.
+
+---
+
+## 11. How to Use This Document
 
 1. Start with the **Access Pattern Catalog** (`docs/01-access-pattern-catalog.md`) — this is the source of truth.
 2. Review the **Entity Chart** (`docs/02-entity-chart.md`) for the current modeling state.
@@ -395,13 +490,14 @@ The v1 design is intentionally **not** trying to be the last system a team will 
 
 ---
 
-## 10. Next Steps & Open Questions
+## 12. Next Steps & Open Questions
 
 - Full entity chart expansion for Purchasing and other remaining domains.
 - Deeper Analytics tier strategy (specific Athena queries, OpenSearch projections, and pre-computed aggregates for AdventureWorks patterns).
 - Cost modeling at realistic scale using the synthetic BOM generator (`tools/avw-data-loader --prepare-bom-baseline`).
 - Formal data contract between Dual-Write layer and downstream consumers.
 - More concrete guidance and examples in the "When the Model Breaks" section as we gain production experience.
+- Expand the Security section with example IAM policy templates and ABAC condition examples.
 
 ---
 
