@@ -6,7 +6,7 @@
 
 **Status**: v1.0 — Synthesizes the locked design from `docs/12-single-table-design-v1.md` and the detailed BOM work in `docs/10`, `docs/16–19`.
 
-**Diagrams included** (9 total):
+**Diagrams included** (10 total):
 - Overall modernization architecture
 - GSI overloading pattern
 - Access patterns → DynamoDB operations mapping
@@ -16,6 +16,11 @@
 - Temporal BOM engineering change workflow
 - Employee hierarchy comparison
 - Dual-Write + DMS cutover data flow
+- Warning signs your DynamoDB model is under stress
+
+**New major sections added in this update**:
+- Analytics & Search Escape Hatch
+- When the Model Breaks – Anti-Patterns and Limits (lessons from the BOM deep dive)
 
 ---
 
@@ -235,7 +240,62 @@ This domain was deliberately separated into its own table because hierarchy dept
 
 ---
 
-## 5. Write Patterns & Transition Strategy
+## 5. Analytics & Search Escape Hatch
+
+One of the most important (and frequently under-planned) parts of any DynamoDB migration is deciding **what not to do in DynamoDB**.
+
+The original AdventureWorks database ships with a data warehouse (DW) schema and many reporting views. These represent analytical access patterns that are fundamentally different from the transactional patterns we modeled earlier.
+
+### 6.1 Transactional vs Analytical Access Patterns
+
+| Characteristic              | Transactional (DynamoDB Sweet Spot)                  | Analytical (Escape Hatch Territory)                     |
+|----------------------------|------------------------------------------------------|---------------------------------------------------------|
+| Latency requirement        | < 100ms, often single-digit                          | Seconds to minutes acceptable                           |
+| Query predictability       | Known at design time                                 | Ad-hoc, exploratory, changing frequently                |
+| Data shape                 | Item collections, small result sets                  | Aggregations, joins across many entities, large scans   |
+| Access frequency           | Very high (thousands per second)                     | Lower volume, often batch or scheduled                  |
+| Examples in AdventureWorks | S1 (Get order), P1 (Current BOM explosion), H2 (Employee subtree) | Top N products by revenue last quarter, sales by category + region + promotion, full cost roll-ups across deep BOMs |
+
+**Rule of thumb**: If you need to look across many partitions or perform heavy aggregation/joins that change often, DynamoDB is usually the wrong tool.
+
+### 6.2 Recommended Escape Hatches for AdventureWorks
+
+**Athena + Glue + S3 Exports**
+- Best for: Periodic heavy reporting, cost roll-ups, compliance extracts, "what if" analysis on historical data.
+- Pattern: Export snapshots from DynamoDB (via DMS or custom exporter) into partitioned Parquet in S3. Crawl with Glue. Query with Athena.
+- Good candidates:
+  - Full BOM cost roll-ups with historical versions (P5 + P9 patterns)
+  - Sales by reason + territory + promotion over long time windows
+  - Complex "find all assemblies that use these 5 components" queries
+
+**OpenSearch (or Elasticsearch Service)**
+- Best for: Free-text search, faceted navigation, and complex attribute-based filtering that would require many GSIs.
+- Good candidates:
+  - Product catalog search (name, description, attributes, category)
+  - "Find all products in this subcategory with these specs + current price range"
+  - Advanced person/employee search (the GSI3-PersonSearch in the current design is a placeholder)
+
+**Pre-computed Aggregates / Materialized Views**
+- Store daily/weekly rolled-up facts in a separate "Analytics" DynamoDB table or in S3.
+- Useful for executive dashboards (S3-style pivots) that would otherwise require expensive scans or many GSIs.
+
+**Redshift Spectrum or Glue Data Catalog + BI Tools**
+- For teams that already have heavy investment in traditional BI tools (Power BI, Tableau, etc.).
+
+### 6.3 Decision Framework
+
+Use this simple decision tree when a new access pattern appears:
+
+1. Is the pattern known, high-frequency, and latency-sensitive? → **DynamoDB (single-table or GSI)**
+2. Does it require scanning many partitions or heavy cross-entity aggregation? → **Athena / S3**
+3. Is it primarily free-text or highly variable attribute search? → **OpenSearch**
+4. Does it need both low latency *and* complex joins? → Re-evaluate the access pattern or introduce a read-optimized projection (e.g., daily snapshot table)
+
+The current v1 design deliberately caps the number of GSIs at 7 in Core + 2 in Party. Any request for "just one more GSI" should trigger this decision framework.
+
+---
+
+## 6. Write Patterns & Transition Strategy
 
 You cannot simply "lift and shift" writes.
 
@@ -262,7 +322,7 @@ You cannot simply "lift and shift" writes.
 
 ---
 
-## 6. Key Trade-offs & Decision Log
+## 7. Key Trade-offs & Decision Log
 
 | Decision | Alternative Considered | Why We Chose This |
 |----------|------------------------|-------------------|
@@ -275,7 +335,57 @@ You cannot simply "lift and shift" writes.
 
 ---
 
-## 7. How to Use This Document
+## 8. When the Model Breaks – Anti-Patterns and Limits
+
+Even with excellent upfront modeling using *The DynamoDB Book* methodology, real workloads eventually push the boundaries. The BOM deep-dive (see `docs/10`, `docs/16–19`) taught us several hard lessons.
+
+### 7.1 Warning Signs That Your Design Is Under Stress
+
+Watch for these symptoms in production or during load testing:
+
+- **"Just one more GSI" requests** become frequent
+- Teams start writing complex application-side joins or fan-out queries across many partitions
+- Historical "as of" queries require full table scans or expensive filters
+- Write amplification becomes painful (one business change touches 20+ items + multiple GSIs)
+- You are maintaining many sparse or conditional indexes just to keep latency acceptable
+- Cost is growing faster than traffic (especially storage on history-heavy GSIs like GSI7)
+
+![Warning Signs Your DynamoDB Model Is Under Stress](images/10.jpg)
+
+### 7.2 Specific Anti-Patterns We Encountered
+
+**Anti-Pattern 1: Forcing deep historical temporal queries into GSIs**
+- **Symptom**: Trying to answer "What was the exact BOM structure on 2024-06-15?" efficiently for arbitrary dates using only indexes.
+- **Reality**: This led to the current pragmatic design (GSI6 for current state + base table + application filter for history).
+- **Lesson**: Bounded depth + application-side filtering is often cheaper and simpler than index explosion.
+
+**Anti-Pattern 2: Overloading a single GSI beyond recognition**
+- **Symptom**: One GSI trying to serve 6+ completely different access patterns with increasingly complex composite keys.
+- **Lesson**: At some point, a dedicated table or OpenSearch projection is cleaner than heroic key design.
+
+**Anti-Pattern 3: Treating DynamoDB like a normalized relational database**
+- **Symptom**: Creating many small "lookup" items and expecting efficient joins at read time.
+- **Lesson**: Denormalization at write time (via the Dual-Write layer) is the intended pattern.
+
+**Anti-Pattern 4: Using DynamoDB for everything because "we already paid for it"**
+- **Symptom**: Building extremely complex queries or materializing huge result sets in Lambda just to avoid standing up Athena or OpenSearch.
+- **Lesson**: The two-table + 7 GSI design is deliberately bounded. The escape hatches exist for a reason.
+
+### 7.3 Practical Guidance – When to Evolve the Model
+
+| Situation                                      | Recommended Evolution                              | Example from This Project |
+|-----------------------------------------------|----------------------------------------------------|---------------------------|
+| Need for frequent arbitrary historical "as of" queries across deep hierarchies | Pre-computed snapshots in S3 + Athena, or versioned exploded trees | BOM cost roll-ups (P5/P9) |
+| Highly variable search/filter requirements    | OpenSearch projection                              | Advanced product catalog search |
+| Explosive growth in number of GSIs            | Introduce a read-optimized projection table or move analytics workloads | GSI7 growth concerns |
+| Very high write amplification on core entities | Split into more focused tables or use outbox + event-driven projections | Future Purchasing domain |
+| Need for graph-style traversals               | Consider Amazon Neptune or OpenSearch with graph capabilities | Complex multi-level "where used" with attributes |
+
+The v1 design is intentionally **not** trying to be the last system a team will ever need. It is optimized for the highest-value transactional patterns while providing clear off-ramps.
+
+---
+
+## 9. How to Use This Document
 
 1. Start with the **Access Pattern Catalog** (`docs/01-access-pattern-catalog.md`) — this is the source of truth.
 2. Review the **Entity Chart** (`docs/02-entity-chart.md`) for the current modeling state.
@@ -285,12 +395,13 @@ You cannot simply "lift and shift" writes.
 
 ---
 
-## 8. Next Steps & Open Questions
+## 10. Next Steps & Open Questions
 
 - Full entity chart expansion for Purchasing and other remaining domains.
-- Analytics tier strategy (OpenSearch vs Athena vs Redshift Spectrum).
+- Deeper Analytics tier strategy (specific Athena queries, OpenSearch projections, and pre-computed aggregates for AdventureWorks patterns).
 - Cost modeling at realistic scale using the synthetic BOM generator (`tools/avw-data-loader --prepare-bom-baseline`).
 - Formal data contract between Dual-Write layer and downstream consumers.
+- More concrete guidance and examples in the "When the Model Breaks" section as we gain production experience.
 
 ---
 
