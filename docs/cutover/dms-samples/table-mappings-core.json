@@ -1,0 +1,97 @@
+{
+  "rules": [
+    {
+      "rule-type": "selection",
+      "rule-id": "1",
+      "rule-name": "include-sales-orders",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "SalesOrderHeader"
+      },
+      "rule-action": "include"
+    },
+    {
+      "rule-type": "selection",
+      "rule-id": "2",
+      "rule-name": "include-sales-order-details",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "SalesOrderDetail"
+      },
+      "rule-action": "include"
+    },
+    {
+      "rule-type": "selection",
+      "rule-id": "3",
+      "rule-name": "include-products",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "Product"
+      },
+      "rule-action": "include"
+    },
+    {
+      "rule-type": "selection",
+      "rule-id": "4",
+      "rule-name": "include-product-inventory",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "ProductInventory"
+      },
+      "rule-action": "include"
+    },
+    {
+      "rule-type": "selection",
+      "rule-id": "5",
+      "rule-name": "include-work-orders",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "WorkOrder"
+      },
+      "rule-action": "include"
+    },
+
+    {
+      "rule-type": "transformation",
+      "rule-id": "10",
+      "rule-name": "rename-salesorderheader",
+      "rule-target": "table",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "SalesOrderHeader"
+      },
+      "rule-action": "rename",
+      "value": "SalesOrderHeader_Staging"
+    },
+    {
+      "rule-type": "transformation",
+      "rule-id": "11",
+      "rule-name": "rename-salesorderdetail",
+      "rule-target": "table",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "SalesOrderDetail"
+      },
+      "rule-action": "rename",
+      "value": "SalesOrderDetail_Staging"
+    },
+
+    {
+      "rule-type": "transformation",
+      "rule-id": "20",
+      "rule-name": "add-cdc-columns",
+      "rule-target": "column",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "%"
+      },
+      "rule-action": "add-column",
+      "value": "dms_cdc_operation",
+      "expression": "operation_indicator",
+      "data-type": {
+        "type": "string",
+        "length": 1
+      }
+    }
+  ]
+}

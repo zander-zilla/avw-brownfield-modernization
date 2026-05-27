@@ -74,17 +74,24 @@ The bootstrap script (`scripts/bootstrap-legacy.ps1`) now performs a full end-to
 
 See the design doc for the complete 9-phase plan.
 
-## Current Status (Implementation in Progress)
+## Current Status
 
-The stack currently creates:
+The CDK stack now provides a mostly complete legacy environment:
+
 - VPC + 2 public subnets + IGW
 - ALB + target group pointing at the Windows instance
-- Windows 2022 EC2 (t3.medium) with skeleton user data
+- Windows 2022 EC2 (default `m6i.xlarge`) running SQL Server 2022 **Standard** (via official AWS License-Included AMI)
+- Full automated bootstrap script (`scripts/bootstrap-legacy.ps1`) with 9 phases, including:
+  - SQL Server configuration
+  - .NET 2.1 Hosting Bundle + SDK
+  - IIS site creation
+  - Connection string injection from SSM
+  - Optional SQL mixed authentication mode
 - Security groups (web from ALB only, SQL local only)
-- SSM Parameter + IAM role with SSM managed policy
+- SSM Parameters for configuration (including mixed mode support)
 - All the useful CloudFormation Outputs
 
-**Next (create-deployment-scripts + remaining implement work)**: replace the skeleton user data with the real multi-phase PowerShell (`scripts/bootstrap-legacy.ps1`), add the minimal SalesLT seed data, make everything idempotent, and verify end-to-end.
+The bootstrap script is now quite complete. See `docs/cutover/02-legacy-cdk-design.md` for the full phase breakdown.
 
 See the design doc for the complete 9-phase bootstrap plan and rationale for single-box co-location (simplicity for cutover demos).
 

@@ -1,6 +1,6 @@
 # Legacy Environment CDK Deployment (Section 2)
 
-**Status**: Design complete. Implementation in progress.
+**Status**: Design complete. Implementation in progress. (DMS synchronization covered in 04-dms-cdc-setup.md)
 **Owner**: Grok + user
 **Related**:
 - Approved live cutover approach (user feedback on 5-section research)
@@ -13,7 +13,7 @@
 Provide a fully reproducible, disposable "old world" environment for the brownfield live cutover demonstration:
 
 - The exact Azure-Samples/AdventureWorks.Web application (4 controllers: ProductCategories, Products, Customers, Home; EF Core against SalesLT tables/views).
-- Running against a real SQL Server (Express) with AdventureWorksLT data.
+- Running against a real SQL Server 2022 Standard (via AWS License-Included AMI) with AdventureWorksLT data.
 - Hosted on AWS EC2 Windows + IIS, fronted by ALB.
 - All defined in AWS CDK TypeScript so anyone can `cdk deploy` the legacy baseline in <30 minutes (mostly waiting for Windows bootstrap).
 
@@ -47,7 +47,7 @@ Internet
    ▼
 [ Windows EC2 (m6i.xlarge+) - "legacy-host" ]
    ├── IIS (AdventureWorks.Web 2.1 - ProductCategories / Products / Customers / Home)
-   └── SQL Server Express (AdventureWorksLT - SalesLT.* tables + vGetAllCategories view)
+   └── SQL Server 2022 Standard (via AWS License-Included AMI) (AdventureWorksLT - SalesLT.* tables + vGetAllCategories view)
          └── EF Core 2.1 (sampledbContext)
 ```
 
@@ -80,7 +80,7 @@ Phases (all guarded by `.done` files):
 8. **Connection string override** — Read SSM param (or hardcode for v1), use PowerShell to update the published `appsettings.json`:
    ```json
    "ConnectionStrings": {
-     "sampledbContext": "Server=.\\SQLEXPRESS;Database=AdventureWorksLT;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=true"
+     "sampledbContext": "Server=.\\MSSQLSERVER;Database=AdventureWorksLT;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=true"
    }
    ```
    (Matches the key from the sample's Startup.cs and the EF context.)

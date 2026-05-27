@@ -66,18 +66,11 @@ npx cdk deploy \
 4. When the full bootstrap script is complete, open the `LegacyAppUrl` in your browser.
    - You should see the classic Adventure Works Web UI (Home, Product Categories, Products, Customers).
 
-## Manual Completion (while bootstrap script is being finished)
+## Manual Steps (mostly historical)
 
-If the automated phases 3-8 are not yet in the user data:
+The automated bootstrap script (`bootstrap-legacy.ps1`) is now quite complete. In most cases you should not need to run manual steps.
 
-- From SSM session, follow the numbered steps in the design doc (or the TODOs in `scripts/bootstrap-legacy.ps1`).
-- Key manual steps you can run today:
-  1. Install SQL Express (download current Express + silent flags).
-  2. Run the minimal seed: `sqlcmd -S .\SQLEXPRESS -E -i C:\sql\create-minimal-lt.sql` (the CDK can write the file for you in v1).
-  3. Install the .NET 2.1.30 Hosting Bundle (exact Microsoft archive URL).
-  4. `Install-WindowsFeature Web-Server -IncludeManagementTools`
-  5. Clone the sample, publish it, create the IIS site pointing at the publish folder.
-  6. Overwrite the published `appsettings.json` with the value from SSM Parameter `/avw/legacy/sampledbContext`.
+The section below is kept for reference in case you want to understand the individual phases or troubleshoot.
 
 ## Destroy When Done (cheap demos)
 
@@ -87,17 +80,16 @@ npx cdk destroy --force
 
 The entire environment (ALB, EC2, VPC components created by the stack) disappears. Perfect for practicing the cutover flow multiple times.
 
-## Next Milestones (tracked in todo)
+## Current Priorities
 
-- [ ] Full idempotent `bootstrap-legacy.ps1` (all 9 phases, flag-file guarded)
-- [ ] Real embedding of the .ps1 (or CloudFormationInit) in the CDK stack
-- [ ] End-to-end test: deploy → wait 15 min → LegacyAppUrl shows real data from SQL
-- [ ] docs/cutover/03-live-cutover-runbook.md (DMS + dual-write + Strangler using this env as the "before")
+- Polish & harden the bootstrap script further (error handling, better logging, optional features)
+- End-to-end testing of a full `cdk deploy` → working legacy site
+- docs/cutover/03-live-cutover-runbook.md (detailed Strangler Fig + DMS + dual-write guidance)
 
 ## Troubleshooting
 
 - **Instance not in SSM** — wait 2-3 min after launch (or check IAM role has `AmazonSSMManagedInstanceCore`).
-- **ALB target unhealthy** — the skeleton only has a placeholder user data. The real bootstrap will create a working IIS site on port 80.
+- **ALB target unhealthy** — Check the bootstrap logs via SSM (`C:\bootstrap\bootstrap.log`). The script should be creating the IIS site automatically.
 - **RDP blocked** — use SSM instead (designed for that). If you must RDP, make sure your AdminCidr parameter included your public IP at deploy time.
 
 See the design doc for security, cost, and evolution notes (2-tier, auto-stop, etc.).

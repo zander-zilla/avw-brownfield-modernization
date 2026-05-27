@@ -1,0 +1,69 @@
+{
+  "rules": [
+    {
+      "rule-type": "selection",
+      "rule-id": "1",
+      "rule-name": "include-person",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "Person"
+      },
+      "rule-action": "include"
+    },
+    {
+      "rule-type": "selection",
+      "rule-id": "2",
+      "rule-name": "include-employee",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "Employee"
+      },
+      "rule-action": "include"
+    },
+    {
+      "rule-type": "selection",
+      "rule-id": "3",
+      "rule-name": "include-department",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "Department"
+      },
+      "rule-action": "include"
+    },
+    {
+      "rule-type": "selection",
+      "rule-id": "4",
+      "rule-name": "include-employee-dept-history",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "EmployeeDepartmentHistory"
+      },
+      "rule-action": "include"
+    },
+
+    {
+      "rule-type": "transformation",
+      "rule-id": "10",
+      "rule-name": "rename-person",
+      "rule-target": "table",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "Person"
+      },
+      "rule-action": "rename",
+      "value": "Person_Staging"
+    },
+    {
+      "rule-type": "transformation",
+      "rule-id": "11",
+      "rule-name": "rename-employee",
+      "rule-target": "table",
+      "object-locator": {
+        "schema-name": "dbo",
+        "table-name": "Employee"
+      },
+      "rule-action": "rename",
+      "value": "Employee_Staging"
+    }
+  ]
+}
