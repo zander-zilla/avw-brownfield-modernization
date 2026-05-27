@@ -6,6 +6,13 @@
 
 **Status**: v1.0 — Synthesizes the locked design from `docs/12-single-table-design-v1.md` and the detailed BOM work in `docs/10`, `docs/16–19`.
 
+**Diagrams included** (5 total):
+- Overall modernization architecture
+- GSI overloading pattern
+- Sales Order item collection
+- Bill of Materials modeling comparison
+- Employee hierarchy comparison
+
 ---
 
 ## 1. Why We Are Doing This (The "Why" Before the "How")
@@ -86,6 +93,16 @@ erDiagram
 
 ---
 
+### Visual: How GSI Overloading Works
+
+One of the most important techniques for keeping the total number of indexes low is **GSI overloading**.
+
+![DynamoDB GSI Overloading Pattern - One Index, Many Access Patterns](images/5.jpg)
+
+This approach allows the same physical GSI to efficiently serve customer history, sales rep activity, and territory reporting simply by using different partition key prefixes.
+
+---
+
 ## 4. Domain-by-Domain Mapping
 
 ### 4.1 Sales Domain (Highest Business Value)
@@ -104,13 +121,9 @@ erDiagram
 
 **Example Item Collection (Sales Order)**:
 
-```mermaid
-graph LR
-    PK["PK = ORDER#43659"] --> H["SK = METADATA<br/>OrderDate, TotalDue, CustomerID, SalesPersonID..."]
-    PK --> L1["SK = LINE#1<br/>ProductID, Qty, UnitPrice, ProductName (denorm)"]
-    PK --> L2["SK = LINE#2"]
-    PK --> L3["SK = LINE#3"]
-```
+The diagram below shows the most common and highest-value pattern in the system — retrieving a complete order in a single query.
+
+![Sales Order Item Collection in DynamoDB](images/4.jpg)
 
 **Major Decision**: Denormalize `ProductName`, `ListPrice`, and customer/salesperson names onto line items at write time. This is the single biggest performance win for order detail screens.
 
@@ -197,6 +210,10 @@ graph TD
 - Employee history is versioned similarly to BOM relationships.
 
 This domain was deliberately separated into its own table because hierarchy depth and change frequency differ significantly from high-velocity sales transactions.
+
+**Visual Comparison**:
+
+![Employee Hierarchy Modeling - Relational vs DynamoDB](images/3.jpg)
 
 ---
 
