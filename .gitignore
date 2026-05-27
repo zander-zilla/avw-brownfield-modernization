@@ -41,6 +41,7 @@ packages/
 # These "bin/" folders contain the CLI entry point (e.g. bin/modern.ts), not build output.
 !**/infra/**/bin/
 !**/bin/modern.ts
+!**/bin/legacy.ts
 
 # --- Python (if any future loaders / analyzers) ---
 __pycache__/
