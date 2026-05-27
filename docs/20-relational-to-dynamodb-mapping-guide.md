@@ -1,0 +1,265 @@
+# Relational Model to DynamoDB Mapping Guide
+
+**Audience**: Data Architects, Solution Architects, Senior Developers, and Technical Leads  
+**Purpose**: Provide a clear, decision-oriented mapping from the classic AdventureWorks relational model (SQL Server) to the target DynamoDB single-table (hybrid two-table) design.  
+**Methodology**: Strictly follows *The DynamoDB Book* by Alex DeBrie — access patterns first, then entity chart, then table design.
+
+**Status**: v1.0 — Synthesizes the locked design from `docs/12-single-table-design-v1.md` and the detailed BOM work in `docs/10`, `docs/16–19`.
+
+---
+
+## 1. Why We Are Doing This (The "Why" Before the "How")
+
+AdventureWorks is a classic, highly normalized third-normal-form (3NF) OLTP schema. It is excellent for:
+
+- Data integrity and avoiding duplication
+- Ad-hoc reporting and complex joins
+- Traditional relational database administration
+
+It is **poor** for:
+
+- High-scale, low-latency read-heavy workloads (especially customer 360, order history, and multi-level BOM explosions)
+- Horizontal scaling without expensive sharding/partitioning
+- Modern serverless and microservices architectures
+
+**Core DynamoDB Modeling Principles Applied** (from the book):
+
+1. **Access patterns first** — Never start with entities. Start with the questions the application will ask.
+2. **Item collections over joins** — Co-locate related data that is frequently read together.
+3. **Denormalization is a feature** — Duplicate data at write time to eliminate reads.
+4. **Sort keys are powerful** — Composite sort keys + `begins_with` / `between` enable rich query patterns.
+5. **GSIs are not free** — Every GSI is a full copy of (projected) data. Use them deliberately.
+6. **Single-table design is a spectrum** — Pure single-table is an ideal, not a religion.
+
+---
+
+## 2. High-Level Architecture Comparison
+
+### Original Relational Model (AdventureWorks OLTP)
+
+```mermaid
+erDiagram
+    SALESORDERHEADER ||--o{ SALESORDERDETAIL : contains
+    SALESORDERHEADER }|--|| CUSTOMER : "belongs to"
+    CUSTOMER }|--|| PERSON : "references"
+    SALESORDERHEADER }|--|| SALESPERSON : "taken by"
+    SALESPERSON }|--|| PERSON : "is a"
+    SALESPERSON }|--|| SALESTERRITORY : "assigned to"
+    BILL OF MATERIALS ||--o{ PRODUCT : "assembly"
+    BILL OF MATERIALS ||--o{ PRODUCT : "component"
+    EMPLOYEE ||--o{ EMPLOYEE : "reports to (ManagerID)"
+    PRODUCT ||--o{ PRODUCTINVENTORY : "has stock at"
+    WORKORDER ||--|| PRODUCT : "for"
+```
+
+**Characteristics**:
+- ~70+ tables in full schema
+- Heavy use of surrogate keys (`BusinessEntityID`, `SalesOrderID`, etc.)
+- Self-referencing relationships for hierarchies (Employee, BOM)
+- Temporal data via `StartDate`/`EndDate` columns (especially in `BillOfMaterials`)
+- Junction tables for many-to-many
+
+### Target DynamoDB Model (Pragmatic Two-Table Design)
+
+![AdventureWorks Modernization Architecture Overview](images/1.jpg)
+
+**Key Architectural Decision**: Two tables instead of one.
+
+**Rationale** (documented in `docs/12`):
+- `AdventureWorks-Core`: High-throughput transactional data (Sales, Production, Inventory).
+- `AdventureWorks-Party`: Slower-changing, reference-oriented people/organization/HR data with deep hierarchies.
+- Avoids forcing unrelated access patterns and write frequencies into the same physical table while still getting most single-table benefits.
+- Practical for a real .NET brownfield modernization.
+
+---
+
+## 3. Core Modeling Techniques Used
+
+| Technique                  | Relational Equivalent                  | DynamoDB Approach                                      | Why |
+|---------------------------|----------------------------------------|--------------------------------------------------------|-----|
+| **Item Collection**       | Foreign key + JOIN                     | Same PK, different SKs (e.g. `ORDER#123` + `LINE#*`)   | Eliminates N+1 queries. One `Query` returns header + all lines. |
+| **Composite Sort Keys**   | Composite indexes or application logic | `ORDER#<Date>#<ID>`, `BOM#<StartDate>#<ComponentID>`   | Enables time-based range queries and natural sorting without secondary indexes. |
+| **Overloaded GSIs**       | Multiple indexes per table             | Same GSI serves many patterns via different PK/SK prefixes | Dramatically reduces total index count (7 GSIs total instead of 20+). |
+| **Materialized Path + Prefix** | Recursive CTEs or adjacency list     | `Path` (e.g. `1.3.7`) + `PathPrefix` GSI               | Efficient hierarchical queries (explosions and where-used) without recursion. |
+| **Sparse Indexes**        | Filtered indexes (SQL Server)          | GSI6 only populated when `EndDate IS NULL`             | Keeps operational "current state" queries fast and cheap. |
+| **Denormalization**       | Normalized lookup tables               | Embed `CustomerName`, `SalesPersonName`, `ProductName` on order lines | Eliminates joins at read time. Updated via Dual-Write layer. |
+
+---
+
+## 4. Domain-by-Domain Mapping
+
+### 4.1 Sales Domain (Highest Business Value)
+
+**Relational Tables Involved**:
+- `SalesOrderHeader`, `SalesOrderDetail`, `Customer`, `Person`, `SalesPerson`, `SalesTerritory`, `Address`, `Product`
+
+**DynamoDB Design** (in `AdventureWorks-Core`):
+
+| Relational Concept          | DynamoDB Representation                          | Key Access Pattern Served | Notes |
+|----------------------------|--------------------------------------------------|---------------------------|-------|
+| SalesOrder + Lines         | Item collection under `ORDER#<SalesOrderID>`    | **S1** (Get full order)   | Header = `METADATA` SK. Lines = `LINE#n` SKs. |
+| Customer Order History     | GSI1: `CUSTOMER#<id>` → `ORDER#<Date>#<OrderID>` | **S2**                    | Reverse chronological via sort key. |
+| Sales Rep Performance      | GSI2 + denormalized aggregates on SalesPerson  | **S3, S4, S11**           | YTD/LastYear carried on the SalesPerson item + recent orders via GSI. |
+| Territory Reporting        | GSI3 (lower priority)                           | **S5**                    | Can be satisfied via Athena for analytics initially. |
+
+**Example Item Collection (Sales Order)**:
+
+```mermaid
+graph LR
+    PK["PK = ORDER#43659"] --> H["SK = METADATA<br/>OrderDate, TotalDue, CustomerID, SalesPersonID..."]
+    PK --> L1["SK = LINE#1<br/>ProductID, Qty, UnitPrice, ProductName (denorm)"]
+    PK --> L2["SK = LINE#2"]
+    PK --> L3["SK = LINE#3"]
+```
+
+**Major Decision**: Denormalize `ProductName`, `ListPrice`, and customer/salesperson names onto line items at write time. This is the single biggest performance win for order detail screens.
+
+### 4.2 Production – Bill of Materials (The Hardest Domain)
+
+This was the most extensively redesigned area (see `docs/10`, `docs/16–19`).
+
+**Relational Model Pain Points**:
+- Self-referencing `BillOfMaterials` table with `ProductAssemblyID` → `ComponentID`.
+- `StartDate` / `EndDate` for effective dating (engineering changes).
+- Recursive CTEs required for multi-level explosions (P1) and where-used (P2).
+- No efficient way to ask "what is the current structure as of today?"
+
+**DynamoDB Solution**:
+
+| Requirement                  | DynamoDB Technique                                      | Specific Implementation |
+|-----------------------------|---------------------------------------------------------|-------------------------|
+| Multi-level explosion (current) | Materialized Path + sparse GSI6                        | `Path` + `PathPrefix` stored on every BOM item. GSI6 only for `EndDate IS NULL`. |
+| Historical "as of" explosion | Base table query + application filter                  | All history lives under the same PK. Filter by date in code (acceptable for BOM depth). |
+| Reverse where-used (P2)     | Dedicated full-history GSI7                            | `GSI7PK = COMPONENT#<id>`, `GSI7SK = ASSEMBLY#<id>#<StartDate>`. |
+| Engineering change safety   | Versioned relationships + composite sort keys          | `BOM#<StartDate>#<ComponentID>` as SK. Never mutate history. |
+
+**BOM Item Example (simplified)**:
+
+```json
+{
+  "PK": "PRODUCT#775",
+  "SK": "BOM#2024-03-15#1234",
+  "EntityType": "BillOfMaterials",
+  "ComponentID": 1234,
+  "StartDate": "2024-03-15",
+  "EndDate": null,
+  "PerAssemblyQty": 2,
+  "Path": "775.1234.5678",
+  "PathPrefix": "775#1234",
+  "GSI6PK": "PATH_PREFIX#775#1234",   // Only present if EndDate IS NULL
+  "GSI6SK": "BOM#1234",
+  "GSI7PK": "COMPONENT#1234",
+  "GSI7SK": "ASSEMBLY#775#2024-03-15"
+}
+```
+
+![Bill of Materials Modeling Comparison - Relational vs DynamoDB](images/2.jpg)
+
+**GSI6 vs GSI7 Diagram**:
+
+```mermaid
+graph TD
+    subgraph "Base Table (All History)"
+        direction TB
+        B1["PRODUCT#775 / BOM#2024-03-15#1234 (active)"]
+        B2["PRODUCT#775 / BOM#2023-01-01#1234 (ended)"]
+    end
+
+    subgraph "GSI6-ActiveBOM (Sparse - Current Only)"
+        G6["PATH_PREFIX#775#1234 → BOM#1234"]
+    end
+
+    subgraph "GSI7-BomWhereUsed (Full History)"
+        G7A["COMPONENT#1234 → ASSEMBLY#775#2024-03-15"]
+        G7B["COMPONENT#1234 → ASSEMBLY#775#2023-01-01"]
+    end
+
+    B1 --> G6
+    B1 --> G7A
+    B2 --> G7B
+```
+
+**Why this design?** (See `docs/17` and `docs/18` for deep rationale)
+- GSI6 stays small and hot for operational explosions.
+- GSI7 preserves full audit/history for compliance and "as of" reverse queries.
+- DynamoDB Streams + Lambda (`bom-gsi6-maintainer`) keeps GSI6 eventually consistent without constant backfills.
+
+### 4.3 Human Resources / Party Domain (Hierarchies)
+
+**Relational**:
+- `Employee` with self-referencing `ManagerID`.
+- `EmployeeDepartmentHistory` junction table with effective dates.
+
+**DynamoDB** (primarily in `AdventureWorks-Party`):
+
+- Uses the same **Materialized Path + PathPrefix** pattern as BOM.
+- GSI1-EmployeeReports supports downward hierarchy traversal efficiently.
+- Employee history is versioned similarly to BOM relationships.
+
+This domain was deliberately separated into its own table because hierarchy depth and change frequency differ significantly from high-velocity sales transactions.
+
+---
+
+## 5. Write Patterns & Transition Strategy
+
+You cannot simply "lift and shift" writes.
+
+### Dual-Write Layer (`src/Avw.DualWrite`)
+
+- Every write goes to **both** legacy SQL Server **and** DynamoDB (via Outbox pattern for reliability).
+- Denormalization (names, summaries, GSI keys) happens here.
+- Feature-flagged so it can be rolled out gradually.
+
+### Background Synchronization
+
+- **DMS + CDC** (`infra/cdk/dms/` + `docs/cutover/04` and `05`): Full Load + Change Data Capture for historical data and entities not yet dual-written.
+- **Data Loader** (`tools/avw-data-loader`): One-time + backfill tool, including `--backfill-bom-indexes`.
+
+### Consistency Model
+
+- Strong consistency inside an item collection (via `TransactWriteItems` where needed).
+- Eventual consistency for GSI6 (maintained by Streams Lambda).
+- Application-level reconciliation for critical paths during cutover.
+
+---
+
+## 6. Key Trade-offs & Decision Log
+
+| Decision | Alternative Considered | Why We Chose This |
+|----------|------------------------|-------------------|
+| Two tables instead of one | Pure single table | Natural domain boundaries + different scaling characteristics between transactional and party data. |
+| Sparse GSI6 for current BOM | Always populate GSI6 + filter client-side | Dramatically lower storage and RCU cost for the most common operational query (current explosion). |
+| Materialized Path + GSI prefix | Adjacency list + recursive Lambda calls | Predictable performance and cost. No risk of runaway recursion. |
+| Denormalize names onto order lines | Keep normalized + join at read time (impossible efficiently) | Order detail screens are the highest-frequency read in the system. |
+| DynamoDB Streams + Lambda for GSI6 | Application always maintains GSI keys on every write | Reduces complexity in the Dual-Write layer. Handles historical backfills cleanly. |
+| Historical "as of" BOM via base table + filter | Dedicated historical GSI per date | Would explode index count and cost. BOM depth is bounded (usually < 8 levels). |
+
+---
+
+## 7. How to Use This Document
+
+1. Start with the **Access Pattern Catalog** (`docs/01-access-pattern-catalog.md`) — this is the source of truth.
+2. Review the **Entity Chart** (`docs/02-entity-chart.md`) for the current modeling state.
+3. Read the **locked single-table design** (`docs/12-single-table-design-v1.md`).
+4. For any specific domain, drill into the dedicated modeling docs (especially BOM in `docs/10` + `docs/16–19`).
+5. Use the **sample data** (`docs/13-sample-data.md`) and **.NET examples** (`docs/14-dotnet-examples.md`) when implementing.
+
+---
+
+## 8. Next Steps & Open Questions
+
+- Full entity chart expansion for Purchasing and other remaining domains.
+- Analytics tier strategy (OpenSearch vs Athena vs Redshift Spectrum).
+- Cost modeling at realistic scale using the synthetic BOM generator (`tools/avw-data-loader --prepare-bom-baseline`).
+- Formal data contract between Dual-Write layer and downstream consumers.
+
+---
+
+**Maintained by**: The modernization team  
+**Last major update**: After completion of GSI7, Streams maintainer, and synthetic data generator (May–June 2026)
+
+For the absolute latest design decisions, always cross-reference `docs/12-single-table-design-v1.md` and the BOM improvement roadmap (`docs/16-bom-improvement-roadmap.md`).
+
+---
+
+*This document exists because "it works in DynamoDB" is not enough. Architects and developers need to understand *why* every deviation from the relational model was made.*
