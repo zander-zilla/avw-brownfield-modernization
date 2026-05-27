@@ -6,7 +6,7 @@
 
 **Status**: v1.0 — Synthesizes the locked design from `docs/12-single-table-design-v1.md` and the detailed BOM work in `docs/10`, `docs/16–19`.
 
-**Diagrams included** (11 total):
+**Diagrams included** (12 total):
 - Overall modernization architecture
 - GSI overloading pattern
 - Access patterns → DynamoDB operations mapping
@@ -18,12 +18,14 @@
 - Dual-Write + DMS cutover data flow
 - Warning signs your DynamoDB model is under stress
 - DynamoDB Security Architecture overview
+- Dual-Write Error Handling & Retry Flow
 
 **New major sections added in this update**:
 - Analytics & Search Escape Hatch
 - When the Model Breaks – Anti-Patterns and Limits (lessons from the BOM deep dive)
 - Security Model Mapping
 - Attribute Type & Data Conversion Guide
+- Error Handling and Retry Patterns (Dual-Write, Outbox, idempotency, .NET SDK)
 
 ---
 
@@ -480,7 +482,76 @@ The `src/Avw.DualWrite` and data loader already contain some conversion logic. T
 
 ---
 
-## 11. How to Use This Document
+## 11. Error Handling and Retry Patterns
+
+Moving from SQL Server + Entity Framework Core to DynamoDB requires a fundamental shift in how you think about errors and retries. In the relational world, you often rely on database transactions to provide atomicity and consistency. In DynamoDB, you must design for eventual consistency, optimistic concurrency, and transient failures at the network and service level.
+
+### 11.1 Key Differences from SQL Server / EF Core
+
+| Aspect                        | SQL Server + EF Core                              | DynamoDB + AWS SDK for .NET                          |
+|-------------------------------|---------------------------------------------------|-----------------------------------------------------|
+| Transactions                  | Long-running, ACID, `SaveChanges()` wraps everything | Short-lived (up to 100 items in `TransactWriteItems`), optimistic |
+| Concurrency control           | Pessimistic or optimistic via rowversion         | Optimistic via `ConditionExpression` + version attributes |
+| Transient failures            | Connection timeouts, deadlocks                   | Throttling, service errors, network blips (very common) |
+| Idempotency                   | Often handled by the database (unique constraints) | Must be handled explicitly by the application      |
+| Partial failure handling      | Usually all-or-nothing within a transaction      | Common — some items succeed, others fail            |
+
+### 11.2 Common DynamoDB Errors and Recommended Responses
+
+| Error / Exception                          | When It Happens                              | Recommended Handling Strategy |
+|-------------------------------------------|----------------------------------------------|-------------------------------|
+| `ConditionalCheckFailedException`         | Optimistic concurrency failure               | Do not retry blindly. Read current state and decide (merge, reject, or notify user) |
+| `TransactionCanceledException`            | One or more conditions failed in a transaction | Inspect `CancellationReasons`. Usually treat as business logic failure |
+| `ProvisionedThroughputExceededException` / Throttling | On-demand mode still has limits under extreme load | Exponential backoff + jitter. Never retry immediately |
+| `InternalServerError` / `ServiceUnavailable` | Rare AWS internal issues                    | Retry with backoff (AWS SDK does this by default in most modes) |
+| `ValidationException`                     | Bad request (wrong types, key conditions, etc.) | Do **not** retry. Fix the code or input validation |
+| `ItemCollectionSizeLimitExceededException` | Item collection too large (for very large orders) | Architectural problem — reconsider item collection design |
+
+**Visual: Dual-Write Error Handling Flow**
+
+![Dual-Write Error Handling & Retry Flow](images/12.jpg)
+
+### 11.3 Recommended Retry Strategy
+
+Use the following layered approach:
+
+1. **SDK-level retries** (first line of defense)
+   - Configure the AWS SDK with `RetryMode.Standard` or `Adaptive`.
+   - The SDK already applies exponential backoff for many transient errors.
+
+2. **Application-level retries with Polly** (recommended for this project)
+   - Use Polly policies for:
+     - `ConditionalCheckFailedException` → usually **no retry** (or very limited)
+     - Throttling and transient service errors → exponential backoff with jitter + max attempts (e.g. 5–8)
+   - Always make operations **idempotent** before retrying.
+
+3. **Outbox Pattern for Dual-Write** (already implemented in `src/Avw.DualWrite`)
+   - The `OutboxProcessor` ensures that even if DynamoDB write fails after SQL succeeds, the message is not lost.
+   - This is the single most important pattern for reliable dual-write during cutover.
+
+4. **Dead Letter Queues / Error Tables**
+   - Failed dual-write attempts that exhaust retries should go to a DLQ or error table for manual or automated reconciliation.
+
+### 11.4 Patterns Used in This Project
+
+- **`Avw.DualWrite`** uses an Outbox store (`IOutboxStore`) precisely to survive transient DynamoDB failures.
+- The `OutboxProcessor` should be resilient and use proper retry policies.
+- During shadow execution in the Strangler Fig layer, comparison failures between legacy and modern results should be logged (not retried) for later analysis.
+- The data loader and backfill tools (`--backfill-bom-indexes`) use conditional writes and must handle `ConditionalCheckFailedException` gracefully (often by skipping or logging).
+
+### 11.5 Best Practices
+
+- **Make every write idempotent** using a client-generated `RequestId` or natural business key + `ConditionExpression`.
+- Never retry on business logic failures (e.g. insufficient inventory, version conflict the user must see).
+- Surface version conflicts to the user or calling service when appropriate (do not swallow them).
+- Monitor retry rates and DLQ volume — these are leading indicators of problems.
+- For high-throughput scenarios, consider using DynamoDB Streams + a separate processor for eventual reconciliation instead of synchronous dual writes.
+
+Error handling and retries are not an afterthought in a brownfield DynamoDB migration — they are central to correctness during the dual-write and cutover phases.
+
+---
+
+## 12. How to Use This Document
 
 1. Start with the **Access Pattern Catalog** (`docs/01-access-pattern-catalog.md`) — this is the source of truth.
 2. Review the **Entity Chart** (`docs/02-entity-chart.md`) for the current modeling state.
@@ -490,7 +561,7 @@ The `src/Avw.DualWrite` and data loader already contain some conversion logic. T
 
 ---
 
-## 12. Next Steps & Open Questions
+## 13. Next Steps & Open Questions
 
 - Full entity chart expansion for Purchasing and other remaining domains.
 - Deeper Analytics tier strategy (specific Athena queries, OpenSearch projections, and pre-computed aggregates for AdventureWorks patterns).
@@ -498,6 +569,7 @@ The `src/Avw.DualWrite` and data loader already contain some conversion logic. T
 - Formal data contract between Dual-Write layer and downstream consumers.
 - More concrete guidance and examples in the "When the Model Breaks" section as we gain production experience.
 - Expand the Security section with example IAM policy templates and ABAC condition examples.
+- Add concrete code examples for error handling and retry policies in the Dual-Write layer.
 
 ---
 
